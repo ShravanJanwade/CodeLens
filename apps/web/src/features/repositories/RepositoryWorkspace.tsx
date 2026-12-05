@@ -340,13 +340,13 @@ export default function RepositoryWorkspace() {
           </div>
           <div className="two-column">
             <section className="surface-panel">
-              <h2>Repository intelligence</h2>
+              <h2>Overview</h2>
               <p className="subtle-text">
                 {coverage?.summary ??
-                  'Index this repository to explore files, symbols and local imports. Existing source remains available while a new revision indexes.'}
+                  'Index this repository to read its files, symbols and local imports. The current source stays available while a new revision indexes.'}
               </p>
               <div className="mt-6">
-                <h3>Start exploring</h3>
+                <h3>Start with these files</h3>
                 {repo.files.slice(0, 5).map((f) => (
                   <button className="file-item" key={f.id} onClick={() => select(f.path)}>
                     <FileCode2 size={15} />

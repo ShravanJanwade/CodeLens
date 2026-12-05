@@ -293,3 +293,20 @@ h3 {
 .feature-tag {
   display: none;
 }
+
+.app-footer {
+  font-size: var(--t-xs);
+}
+
+.app-footer a {
+  color: var(--c-ink-3);
+}
+
+.app-footer a:hover {
+  color: var(--c-ink);
+}
+
+/* Labels render as written; the trail is sentence case like the rest. */
+.breadcrumb strong {
+  text-transform: none;
+}

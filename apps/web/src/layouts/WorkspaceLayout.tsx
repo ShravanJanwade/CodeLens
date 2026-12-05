@@ -18,6 +18,21 @@ import { useQuery } from '@tanstack/react-query';
 import { API_BASE } from '../api';
 import { Brand } from '../components/ui';
 import { useAuth } from '../features/auth/Auth';
+import { sentence } from '../text';
+
+const CRUMBS: Record<string, string> = {
+  'demo-simulator': 'Incident simulator',
+  agents: 'Agent activity',
+  activity: 'Agent activity',
+};
+
+function crumbFor(pathname: string) {
+  if (pathname.startsWith('/repositories/')) return 'Repository';
+  if (pathname.startsWith('/recorded')) return 'Recorded investigation';
+  const segment = pathname.split('/')[1] ?? '';
+  return CRUMBS[segment] ?? (sentence(segment.replaceAll('-', ' ')) || 'Repositories');
+}
+
 export function AppLayout() {
   const auth = useAuth();
   const [collapsed, setCollapsed] = useState(false),
@@ -54,15 +69,12 @@ export function AppLayout() {
           </button>
         </div>
         <div className="workspace-switch">
-          <span className="workspace-avatar">W</span>
+          <span className="workspace-avatar">{(auth.data?.data.user?.name ?? 'Guest').slice(0, 1)}</span>
           {!collapsed && (
-            <>
-              <div>
-                <strong>{auth.data?.data.user?.name ?? 'Explore CodeLens'}</strong>
-                <small>Code intelligence</small>
-              </div>
-              <ChevronDown size={14} />
-            </>
+            <div>
+              <strong>{auth.data?.data.user?.name ?? 'Guest'}</strong>
+              <small>{auth.data?.data.user ? 'Personal workspace' : 'Public preview'}</small>
+            </div>
           )}
         </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
@@ -105,7 +117,7 @@ export function AppLayout() {
               <NavLink to="/services">Services</NavLink>
               <NavLink to="/agents">Agent activity</NavLink>
               <NavLink to="/evaluations">Evaluations</NavLink>
-              <NavLink to="/demo">Incident simulator</NavLink>
+              <NavLink to="/demo-simulator">Incident simulator</NavLink>
             </details>
           )}
         </nav>
@@ -169,13 +181,7 @@ export function AppLayout() {
             </button>
             <span>Workspace</span>
             <span>/</span>
-            <strong>
-              {location.pathname.startsWith('/repositories/')
-                ? 'Repository'
-                : location.pathname.startsWith('/recorded')
-                  ? 'Recorded investigation'
-                  : location.pathname.split('/')[1]?.replaceAll('-', ' ') || 'Repositories'}
-            </strong>
+            <strong>{crumbFor(location.pathname)}</strong>
           </div>
           <div className="topbar-actions">
             <span
@@ -204,8 +210,8 @@ export function AppLayout() {
           <Outlet />
         </main>
         <footer className="app-footer">
-          <span>CodeLens · Repository intelligence</span>
-          <span>Source to certainty, with evidence.</span>
+          <span>CodeLens · Root-cause analysis for GitHub Actions</span>
+          <Link to="/documentation">Documentation</Link>
         </footer>
       </div>
     </div>

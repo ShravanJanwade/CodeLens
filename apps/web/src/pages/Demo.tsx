@@ -260,15 +260,15 @@ export default function Demo() {
 
   const phaseLabel: Record<DemoPhase, { text: string; color: string }> = {
     idle: { text: 'Ready', color: 'text-text-muted' },
-    injecting: { text: 'Injecting Failure', color: 'text-status-warning' },
-    detecting: { text: 'Detecting Anomaly', color: 'text-status-critical' },
-    investigating: { text: 'AI Investigating', color: 'text-status-investigating' },
-    rca: { text: 'Root Cause Analysis', color: 'text-accent-text' },
-    remediation: { text: 'Proposing Remediation', color: 'text-status-investigating' },
-    approval: { text: 'Awaiting Approval', color: 'text-status-warning' },
-    executing: { text: 'Executing Remediation', color: 'text-status-warning' },
-    verifying: { text: 'Verifying Recovery', color: 'text-status-healthy' },
-    resolved: { text: 'Incident Resolved ✓', color: 'text-status-healthy' },
+    injecting: { text: 'Injecting failure', color: 'text-status-warning' },
+    detecting: { text: 'Detecting anomaly', color: 'text-status-critical' },
+    investigating: { text: 'AI investigating', color: 'text-status-investigating' },
+    rca: { text: 'Root cause analysis', color: 'text-accent-text' },
+    remediation: { text: 'Proposing remediation', color: 'text-status-investigating' },
+    approval: { text: 'Awaiting approval', color: 'text-status-warning' },
+    executing: { text: 'Executing remediation', color: 'text-status-warning' },
+    verifying: { text: 'Verifying recovery', color: 'text-status-healthy' },
+    resolved: { text: 'Incident resolved ✓', color: 'text-status-healthy' },
   };
 
   return (
@@ -277,8 +277,8 @@ export default function Demo() {
       <div className="flex items-start justify-between">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <h1 className="text-xl font-semibold text-text-primary tracking-tight">Interactive Demo</h1>
-            <span className="badge bg-accent/10 text-accent border border-accent/20 text-2xs">DEMO MODE</span>
+            <h1 className="text-xl font-semibold text-text-primary tracking-tight">Incident simulator</h1>
+            <span className="badge bg-accent/10 text-accent border border-accent/20 text-2xs">Demo</span>
           </div>
           <p className="text-sm text-text-secondary">
             Watch the full incident lifecycle: failure injection → detection → AI investigation → remediation
@@ -316,7 +316,7 @@ export default function Demo() {
         >
           {phase === 'idle' || phase === 'resolved' ? (
             <>
-              <Play className="w-3.5 h-3.5" /> Run Scenario
+              <Play className="w-3.5 h-3.5" /> Run scenario
             </>
           ) : (
             <>
@@ -381,13 +381,13 @@ export default function Demo() {
       <div className="card">
         <h2 className="text-sm font-semibold text-text-primary mb-4 flex items-center gap-2">
           <Clock className="w-4 h-4 text-text-tertiary" />
-          Investigation Timeline
+          Investigation timeline
         </h2>
 
         {currentStep < 0 ? (
           <div className="text-center py-12">
             <Bot className="w-10 h-10 text-text-muted mx-auto mb-3 opacity-50" />
-            <p className="text-sm text-text-secondary">Click "Run Scenario" to start the demo</p>
+            <p className="text-sm text-text-secondary">Choose "Run scenario" to start the demo</p>
             <p className="text-2xs text-text-muted mt-1">
               The AI agent will investigate a payment service degradation in real-time
             </p>

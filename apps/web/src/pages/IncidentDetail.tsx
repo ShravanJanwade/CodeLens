@@ -16,6 +16,7 @@ import {
   ThumbsDown,
 } from 'lucide-react';
 import { fetchIncidentDetail, approveDemoRemediation } from '../api';
+import { sentence } from '../text';
 
 const EVENT_ICONS: Record<string, any> = {
   deployment: GitBranch,
@@ -72,13 +73,13 @@ export default function IncidentDetail() {
             <span
               className={`badge ${incident.severity === 'critical' ? 'bg-red-500/10 text-red-400 border border-red-500/20' : 'bg-orange-500/10 text-orange-400 border border-orange-500/20'} text-2xs`}
             >
-              {(incident.severity || 'low').toUpperCase()}
+              {sentence(incident.severity || 'low')}
             </span>
             <span
               className={`badge text-2xs ${incident.status === 'investigating' ? 'badge-investigating' : 'bg-surface-3 text-text-primary'}`}
             >
               {incident.status === 'investigating' && <Bot className="w-3 h-3" />}
-              {incident.status.replace('_', ' ').toUpperCase()}
+              {sentence(incident.status)}
             </span>
           </div>
           <h1 className="text-lg font-semibold text-text-primary">{incident.title}</h1>
@@ -92,7 +93,7 @@ export default function IncidentDetail() {
           {/* Timeline */}
           {timeline.length > 0 && (
             <div className="card">
-              <h2 className="text-sm font-semibold text-text-primary mb-4">Incident Timeline</h2>
+              <h2 className="text-sm font-semibold text-text-primary mb-4">Incident timeline</h2>
               <div className="space-y-0">
                 {timeline.map((event: any, i: number) => {
                   const Icon = EVENT_ICONS[event.type] || EVENT_ICONS.default;
@@ -127,7 +128,7 @@ export default function IncidentDetail() {
             <div className="card border-status-healthy/20 glow-accent">
               <div className="flex items-center gap-2 mb-3">
                 <Lightbulb className="w-4 h-4 text-status-healthy" />
-                <h2 className="text-sm font-semibold text-text-primary">Root Cause Analysis</h2>
+                <h2 className="text-sm font-semibold text-text-primary">Root cause analysis</h2>
                 <span className="badge badge-healthy text-2xs ml-auto">
                   Confidence: {Math.round((incident.confidence || 0) * 100)}%
                 </span>
@@ -136,13 +137,11 @@ export default function IncidentDetail() {
 
               {evidence.length > 0 && (
                 <div className="mt-4">
-                  <h3 className="text-xs font-semibold text-text-primary mb-2 uppercase tracking-wider">
-                    Evidence
-                  </h3>
+                  <h3 className="text-xs font-semibold text-text-primary mb-2">Evidence</h3>
                   <div className="space-y-1.5">
                     {evidence.map((e: any, i: number) => (
                       <div key={i} className="flex items-start gap-2 text-sm">
-                        <span className="text-2xs text-text-muted font-mono bg-surface-3 px-1.5 py-0.5 rounded mt-0.5 shrink-0 uppercase w-20 text-center">
+                        <span className="text-2xs text-text-muted font-mono bg-surface-3 px-1.5 py-0.5 rounded mt-0.5 shrink-0 w-20 text-center">
                           {e.type}
                         </span>
                         <span className="text-text-secondary">{e.description}</span>
@@ -168,7 +167,7 @@ export default function IncidentDetail() {
                   <span
                     className={`badge text-2xs ml-auto ${incident.approvalState === 'approved' ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}
                   >
-                    {incident.approvalState?.toUpperCase()}
+                    {sentence(incident.approvalState)}
                   </span>
                 )}
               </div>
@@ -177,8 +176,7 @@ export default function IncidentDetail() {
                 <p className="text-xs text-text-secondary">{remediation.description}</p>
                 <div className="mt-3 flex items-center gap-4 text-xs text-text-tertiary">
                   <span>
-                    Risk:{' '}
-                    <span className="text-yellow-400 font-medium">{remediation.risk.toUpperCase()}</span>
+                    Risk: <span className="text-yellow-400 font-medium">{sentence(remediation.risk)}</span>
                   </span>
                 </div>
               </div>
