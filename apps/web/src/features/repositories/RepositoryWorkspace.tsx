@@ -11,6 +11,7 @@ import {
   RefreshCw,
   ArrowRight,
   FileCode2,
+  Workflow,
 } from 'lucide-react';
 import { api, repositoryPath } from '../api';
 import { analyzeRepository } from '../../api';
@@ -123,6 +124,15 @@ export default function RepositoryWorkspace() {
               <RefreshCw size={14} />
               {index.isPending ? 'Starting…' : 'Index latest code'}
             </button>
+            {/* The root-cause views read a connected repository's GitHub
+                Actions the same way as the live example's, with its owner's
+                GitHub token. The prepared example has no runs to read. */}
+            {id !== 'taskforge' && (
+              <Link className="btn-secondary" to={`/r/${encodeURIComponent(id)}/delivery`}>
+                <Workflow size={14} />
+                See CI root causes
+              </Link>
+            )}
             <button
               className="btn-primary"
               onClick={() =>

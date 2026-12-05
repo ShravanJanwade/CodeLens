@@ -190,6 +190,16 @@ test('email registration, cookie sessions, CSRF protection and owner isolation',
   });
   const otherCookie = other.headers.get('set-cookie')!.split(';')[0];
   assert.equal((await request(`/repositories/${repoId}`, 'DELETE', undefined, otherCookie)).status, 404);
+  // The workspace links a connected repository to its root-cause views; they are just as private.
+  for (const route of ['delivery-overview', 'pipeline-runs', 'flaky-tests', 'actions/access']) {
+    const path = `/repositories/${repoId}/${route}`;
+    assert.equal((await request(path)).status, 404, `${route} is hidden from visitors`);
+    assert.equal(
+      (await request(path, 'GET', undefined, otherCookie)).status,
+      404,
+      `${route} is hidden from other users`,
+    );
+  }
 });
 test('OAuth uses PKCE, binds one-time state to the session, and stores encrypted credentials', async () => {
   const start = await request('/auth/github/start?purpose=connect', 'GET', undefined, cookie);

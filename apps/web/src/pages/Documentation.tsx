@@ -343,8 +343,8 @@ export default function Documentation() {
             <p>
               Sign in, connect GitHub under Account &amp; GitHub, and add the repository under Repositories.
               CodeLens indexes a branch (its files, symbols and import graph), so you can read the code and
-              investigate a change against its GitHub checks. Its GitHub Actions are read the same way as the
-              live example's:
+              investigate a change against its GitHub checks. See CI root causes, at the top of the
+              repository's page, shows its GitHub Actions, read the same way as the live example's:
             </p>
             <ul className="doc-list">
               <li>
