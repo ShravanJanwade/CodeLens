@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, Search, MessageSquareText } from 'lucide-react';
 import { api, repositoryPath } from '../api';
 import { EmptyState, ErrorState, Loading, Status } from '../../components/ui';
 import type { Repository } from '../repositories/types';
@@ -88,7 +88,7 @@ export default function Findings({
                 className="btn-secondary"
                 to={`/repositories/${id}?tab=ask&revision=${revision}&contextPath=${encodeURIComponent(f.filePath)}&contextLine=${f.line}`}
               >
-                <Sparkles size={14} /> Explain with AI
+                <MessageSquareText size={14} /> Explain with AI
               </Link>
             </div>
           </article>

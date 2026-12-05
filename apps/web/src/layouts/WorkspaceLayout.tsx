@@ -66,7 +66,7 @@ export function AppLayout() {
           )}
         </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {!collapsed && <p className="nav-caption">WORKSPACE</p>}
+          {!collapsed && <p className="nav-caption">Workspace</p>}
           <NavLink
             to="/repositories"
             className={({ isActive }) => `sidebar-link ${isActive ? 'selected' : ''}`}
@@ -114,10 +114,10 @@ export function AppLayout() {
             <span className="note-icon">
               <FlaskConical size={18} />
             </span>
-            <strong>Understand. Then verify.</strong>
+            <strong>Recorded investigation</strong>
             <p>Follow a code change from source to measured evidence.</p>
             <Link to="/recorded">
-              Explore the example <ArrowUpRight size={14} />
+              See the example <ArrowUpRight size={14} />
             </Link>
           </div>
         )}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Sparkles, ArrowUp, FileCode2, X } from 'lucide-react';
+import { MessageSquareText, ArrowUp, FileCode2, X } from 'lucide-react';
 import { api, repositoryPath } from '../api';
 import type { Citation } from './types';
 import { ErrorState } from '../../components/ui';
@@ -84,7 +84,7 @@ export default function AskRepository({
     <section className={`ask-workbench ${compact ? 'compact' : ''}`} aria-label="CodeLens AI assistant">
       <header className="assistant-heading">
         <div>
-          <Sparkles size={20} />
+          <MessageSquareText size={20} />
           <strong>Ask CodeLens</strong>
         </div>
         <span className="provider-pill">{providerLabel}</span>
@@ -170,7 +170,7 @@ export default function AskRepository({
         ))}
         {chat.isPending && (
           <p className="assistant-pending" role="status">
-            <Sparkles size={16} /> {providerLabel} is reading your indexed code…
+            <MessageSquareText size={16} /> {providerLabel} is reading your indexed code…
           </p>
         )}
       </div>

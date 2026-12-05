@@ -17,6 +17,8 @@ import './styles/shell.css';
 import './styles/delivery.css';
 import './styles/landing.css';
 import './styles/surfaces.css';
+// Last: the polish layer carries the redesign across both shells.
+import './styles/polish.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {

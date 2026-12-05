@@ -51,7 +51,7 @@ export default function Delivery() {
       </Link>
       <PageHeading
         eyebrow="LIVE GITHUB EVIDENCE"
-        title="Delivery, in view."
+        title="Delivery"
         description="Workflow runs, deployments, pull requests, and security signals from your connected repository."
         action={
           <button className="btn-secondary" disabled={query.isFetching} onClick={() => query.refetch()}>

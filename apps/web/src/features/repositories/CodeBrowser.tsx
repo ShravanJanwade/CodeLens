@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { FileCode2, Folder, FolderOpen, ChevronRight, Search, Sparkles, X } from 'lucide-react';
+import { FileCode2, Folder, FolderOpen, ChevronRight, Search, MessageSquareText, X } from 'lucide-react';
 import { api, repositoryPath } from '../api';
 import { Loading, ErrorState, EmptyState } from '../../components/ui';
 import type { SourceFile, Repository } from './types';
@@ -172,11 +172,11 @@ export default function CodeBrowser({
           </header>
           <div className="source-actions">
             <button className="btn-secondary" disabled={!file.data} onClick={() => ask(true)}>
-              <Sparkles size={14} /> Ask about this file
+              <MessageSquareText size={14} /> Ask about this file
             </button>
             {range && (
               <button className="btn-primary" onClick={() => ask()}>
-                <Sparkles size={14} /> Ask about lines {range.startLine}–{range.endLine}
+                <MessageSquareText size={14} /> Ask about lines {range.startLine}–{range.endLine}
               </button>
             )}
           </div>

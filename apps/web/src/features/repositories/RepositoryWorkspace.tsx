@@ -4,7 +4,7 @@ import {
   GitBranch,
   Code2,
   Network,
-  Sparkles,
+  MessageSquareText,
   FlaskConical,
   ScanLine,
   ArrowLeft,
@@ -27,7 +27,7 @@ const tabs = [
   ['overview', 'Overview', ScanLine],
   ['code', 'Code', Code2],
   ['dependencies', 'File connections', Network],
-  ['ask', 'Ask CodeLens', Sparkles],
+  ['ask', 'Ask CodeLens', MessageSquareText],
   ['releases', 'Releases', FlaskConical],
   ['findings', 'Findings & review', ScanLine],
 ] as const;
@@ -158,7 +158,7 @@ export default function RepositoryWorkspace() {
             disabled={index.isPending || ['pending', 'processing'].includes(latest?.status)}
             onClick={() => (revision ? navigate({ tab: 'code' }) : index.mutate())}
           >
-            {revision ? 'Explore code & ask AI' : 'Index selected branch'} <ArrowRight size={15} />
+            {revision ? 'Read the code and ask' : 'Index selected branch'} <ArrowRight size={15} />
           </button>
         </section>
       )}
@@ -178,7 +178,7 @@ export default function RepositoryWorkspace() {
           <span>2</span>
           <div>
             <strong>Understand</strong>
-            <small>Explore code & ask AI</small>
+            <small>Read the code and ask</small>
           </div>
         </button>
         <button

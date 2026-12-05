@@ -1,0 +1,295 @@
+/* ============================================================
+   CodeLens — the polish layer
+   ------------------------------------------------------------
+   Loaded last (main.tsx), so it carries one visual system across
+   both shells: the public delivery views and the signed-in
+   workspace, including the older pages that still style
+   themselves. It holds only overrides; the components keep their
+   own stylesheets.
+
+   - Soot neutrals with no blue cast, to match the front page.
+   - Lime marks the one primary action and the current selection,
+     as it does on the front page. Blue keeps its GitHub meaning:
+     links, information and work in progress.
+   - IBM Plex throughout (tokens.css).
+   - No eyebrow labels, no tracked capitals, no glows or decorative
+     blur; floating things cast one soft, offset shadow.
+   ============================================================ */
+
+:root {
+  --c-void: #070707;
+  --c-canvas: #0b0b0b;
+  --c-panel: #111111;
+  --c-panel-2: #161616;
+  --c-panel-3: #1c1c1c;
+  --c-panel-4: #242424;
+
+  --c-line: #232323;
+  --c-line-soft: #1a1a1a;
+  --c-line-strong: #2f2f2f;
+  --c-line-bright: #3d3d3d;
+
+  --c-ink: #ededed;
+  --c-ink-2: #a8a8a8;
+  --c-ink-3: #7f7f7f;
+  --c-ink-4: #5a5a5a;
+
+  --c-action: #dafa9c;
+  --c-action-hover: #e6fcb8;
+  --c-action-ink: #0b0b0b;
+  --c-action-wash: rgba(218, 250, 156, 0.08);
+  --c-action-edge: rgba(218, 250, 156, 0.3);
+
+  --e-3: 0 16px 36px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--c-line-strong);
+  --e-4: 0 28px 64px -18px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--c-line-strong);
+  --m-ease: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+body {
+  background: var(--c-canvas);
+}
+
+::selection {
+  background: rgba(218, 250, 156, 0.26);
+  color: #fff;
+}
+
+:focus-visible {
+  outline-color: var(--c-action);
+}
+
+/* ---------- buttons: one primary, and every press answers ---------- */
+
+.btn-primary,
+.btn.btn-primary {
+  background: var(--c-action);
+  border-color: var(--c-action);
+  color: var(--c-action-ink);
+  box-shadow: none;
+}
+
+.btn-primary:hover:not(:disabled):not([aria-disabled='true']),
+.btn.btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--c-action-hover);
+  border-color: var(--c-action-hover);
+  color: var(--c-action-ink);
+}
+
+.btn-primary:disabled,
+.btn-primary[aria-disabled='true'] {
+  background: var(--c-panel-3);
+  border-color: var(--c-line-strong);
+  color: var(--c-ink-3);
+}
+
+.btn-primary:disabled:hover,
+.btn-primary[aria-disabled='true']:hover {
+  background: var(--c-panel-3);
+}
+
+/* The older pages write `btn-primary` without `.btn`; give them the
+   same size and shape as the rest. */
+.btn-primary:not(.btn),
+.btn-secondary:not(.btn),
+.btn-danger:not(.btn),
+.btn-ghost:not(.btn) {
+  min-height: 32px;
+  padding: 7px 14px;
+  border-radius: var(--r-sm);
+  font-size: var(--t-sm);
+  font-weight: 500;
+}
+
+.btn,
+.btn-primary,
+.btn-secondary,
+.btn-danger,
+.btn-ghost,
+.icon-btn {
+  transition:
+    background-color var(--m-fast) ease,
+    border-color var(--m-fast) ease,
+    color var(--m-fast) ease,
+    transform 160ms var(--m-ease);
+}
+
+.btn:active:not(:disabled):not([aria-disabled='true']),
+.btn-primary:active:not(:disabled):not([aria-disabled='true']),
+.btn-secondary:active:not(:disabled):not([aria-disabled='true']),
+.btn-danger:active:not(:disabled):not([aria-disabled='true']),
+.icon-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: 90ms;
+}
+
+/* ---------- the current selection is lime ---------- */
+
+.sb-link.is-active,
+.sidebar-link.selected {
+  box-shadow: inset 2px 0 0 var(--c-action);
+}
+
+.sb-link.is-active svg,
+.sidebar-link.selected svg {
+  color: var(--c-action);
+}
+
+.nav-active-dot {
+  background: var(--c-action);
+}
+
+/* ---------- no eyebrows, no tracked capitals ---------- */
+
+.eyebrow,
+.lp-kicker {
+  display: none;
+}
+
+.metric-label,
+.nav-caption,
+.feature-tag,
+.example-label,
+.message small,
+.auth-divider {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.nav-caption {
+  font-size: var(--t-xs);
+  font-weight: 500;
+  color: var(--c-ink-3);
+}
+
+.metric-label {
+  font-size: var(--t-sm);
+  font-weight: 500;
+  color: var(--c-ink-2);
+}
+
+/* ---------- no glows, no decorative blur ---------- */
+
+.diagram-node.primary {
+  box-shadow: none;
+}
+
+.feature-diagram {
+  background: var(--c-panel);
+  border-color: var(--c-line-strong);
+  box-shadow: none;
+}
+
+.code-window-dot {
+  display: none;
+}
+
+.repository-card:hover {
+  transform: none;
+  border-color: var(--c-line-bright);
+}
+
+.modal-backdrop {
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: none;
+}
+
+.modal-card {
+  border-radius: var(--r-xl);
+  border-color: var(--c-line-strong);
+  box-shadow: var(--e-4);
+}
+
+dialog.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: none;
+}
+
+/* The bars are solid: content scrolls under a hairline, not frosted glass. */
+.topbar,
+.app-topbar {
+  background: var(--c-canvas);
+  backdrop-filter: none;
+}
+
+/* ---------- headings: weight, size and tight tracking ---------- */
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.015em;
+}
+
+.page-head h1,
+.page-heading h1,
+.dl-head h1,
+.run-head h1 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- touch ---------- */
+
+@media (pointer: coarse) {
+  .btn,
+  .btn-primary,
+  .btn-secondary,
+  .icon-btn {
+    min-height: 40px;
+  }
+}
+
+/* ---------- sign-in: the product beside the form ---------- */
+
+.auth-story {
+  background: radial-gradient(70% 50% at 20% 0%, rgba(218, 250, 156, 0.07), transparent 70%), #0f0f0f;
+}
+
+.auth-story-body {
+  display: grid;
+  gap: var(--s-8);
+}
+
+.auth-story h2 {
+  max-width: 26ch;
+  font-size: clamp(1.5rem, 1.6vw + 0.9rem, 2.125rem);
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+.auth-story h2 span {
+  color: var(--c-ink-3);
+}
+
+.lp.lp-embed {
+  min-height: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.lp-embed .lp-art {
+  height: clamp(380px, 52vh, 520px);
+  min-height: 0;
+  animation: none;
+}
+
+.auth-form-inner h1 {
+  font-size: var(--t-h1);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.auth-divider {
+  font-size: var(--t-xs);
+  color: var(--c-ink-3);
+}
+
+/* ---------- the older workspace pages ---------- */
+
+.state-panel h3 {
+  color: var(--c-ink);
+}
+
+.feature-tag {
+  display: none;
+}

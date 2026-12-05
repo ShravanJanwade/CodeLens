@@ -70,8 +70,8 @@
   --c-idle-wash: rgba(110, 113, 120, 0.14);
 
   /* ---- Type ---------------------------------------------- */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', ui-monospace, monospace;
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', 'Cascadia Code', ui-monospace, monospace;
 
   --t-display: clamp(2.4rem, 4.4vw, 3.5rem);
   --t-h1: clamp(1.5rem, 2.2vw, 1.875rem);
@@ -152,10 +152,6 @@ body {
   font-family: var(--font-sans);
   font-size: var(--t-body);
   line-height: 1.5;
-  font-feature-settings:
-    'cv05' 1,
-    'cv08' 1,
-    'ss03' 1;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

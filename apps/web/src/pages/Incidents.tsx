@@ -17,7 +17,7 @@ const severityBadge = (s: string) => {
 const statusBadge = (s: string) => {
   const map: Record<string, string> = {
     open: 'bg-red-500/10 text-red-400 border border-red-500/20',
-    investigating: 'bg-purple-500/10 text-purple-400 border border-purple-500/20',
+    investigating: 'bg-blue-500/10 text-blue-400 border border-blue-500/20',
     mitigating: 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/20',
     awaiting_approval: 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
     resolved: 'bg-green-500/10 text-green-400 border border-green-500/20',

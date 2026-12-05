@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Github, ArrowRight, ArrowLeft, LockKeyhole, GitBranch, ScanLine } from 'lucide-react';
+import { Github, ArrowRight, ArrowLeft } from 'lucide-react';
 import { api } from '../api';
 import { API_BASE } from '../../api';
 import { Brand, ErrorState } from '../../components/ui';
 import { useAuth } from './Auth';
+import { ResultCard, RunWindow } from '../../pages/Landing';
 const errors: Record<string, string> = {
   github_setup:
     'GitHub sign-in needs the server’s OAuth app configuration. Email and password sign-in is available now.',
@@ -47,27 +48,16 @@ export default function Login() {
     <div className="auth-page">
       <aside className="auth-story">
         <Brand />
-        <div>
-          <span className="eyebrow">A CLEARER PATH TO YOUR NEXT RELEASE</span>
-          <h1>
-            Know your code.
-            <br />
-            <em>Own the outcome.</em>
-          </h1>
-          <p>
-            One workspace for your repository, the changes you’re making, and the evidence you need to ship.
-          </p>
-          <div className="auth-benefits">
-            {[
-              [GitBranch, 'Your repositories. Your branches.'],
-              [ScanLine, 'Source-linked answers and investigations.'],
-              [LockKeyhole, 'Account-scoped access. Credentials stay on the server.'],
-            ].map(([Icon, label]: any) => (
-              <div key={label}>
-                <Icon size={19} />
-                {label}
-              </div>
-            ))}
+        <div className="auth-story-body">
+          <h2>
+            Root-cause analysis for GitHub Actions.
+            <span> The live and recorded examples stay open without an account.</span>
+          </h2>
+          <div className="lp lp-embed" aria-hidden>
+            <div className="lp-art">
+              <RunWindow />
+              <ResultCard />
+            </div>
           </div>
         </div>
         <Link to="/" className="muted-link">
@@ -76,8 +66,7 @@ export default function Login() {
       </aside>
       <main className="auth-form-panel">
         <div className="auth-form-inner">
-          <span className="eyebrow">WELCOME TO CODELENS</span>
-          <h1>{signup ? 'Create your workspace.' : 'Welcome back.'}</h1>
+          <h1>{signup ? 'Create your CodeLens account' : 'Sign in to CodeLens'}</h1>
           <p className="subtle-text">
             {signup
               ? 'Start with an account. Connect GitHub whenever you’re ready.'

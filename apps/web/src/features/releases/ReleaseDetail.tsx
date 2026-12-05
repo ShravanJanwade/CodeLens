@@ -97,7 +97,7 @@ export default function ReleaseDetail({ recorded = false }: { recorded?: boolean
             ? 'RECORDED INVESTIGATION · ACTUAL COMPLETED EXECUTION'
             : 'REPOSITORY-LINKED RELEASE REHEARSAL'
         }
-        title="A change, under the lens."
+        title="Release rehearsal"
         description={`${run.config.baseline} → ${run.config.candidate} · TaskForge prepared example`}
         action={
           <div className="inline-actions">

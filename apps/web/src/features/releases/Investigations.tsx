@@ -12,7 +12,7 @@ export function InvestigationHome() {
     <div className="workspace-page">
       <PageHeading
         eyebrow="INVESTIGATIONS"
-        title="Start with your question."
+        title="Investigations"
         description="Follow the evidence in your repository, or explore a complete prepared release rehearsal."
       />
       <div className="two-column investigation-cards">
@@ -21,7 +21,7 @@ export function InvestigationHome() {
             <FolderGit2 size={27} />
           </span>
           <span className="eyebrow">YOUR REPOSITORY</span>
-          <h2>Investigate your next change.</h2>
+          <h2>Investigate a change in your repository</h2>
           <p className="subtle-text">
             Compare real GitHub revisions, inspect matching CI runs, and bring delivery and security evidence
             into one saved investigation.
@@ -48,10 +48,10 @@ export function InvestigationHome() {
             <FlaskConical size={27} />
           </span>
           <span className="eyebrow">PREPARED EXAMPLE</span>
-          <h2>See an investigation unfold.</h2>
+          <h2>Read a recorded investigation</h2>
           <p className="subtle-text">
-            Explore TaskForge’s completed rehearsal: an actual permission regression, repeated database
-            queries, and background-work contention.
+            TaskForge’s completed rehearsal: an actual permission regression, repeated database queries, and
+            background-work contention.
           </p>
           <ol className="investigation-steps">
             <li>See what changed between prepared revisions.</li>
@@ -61,7 +61,7 @@ export function InvestigationHome() {
             <li>Download the full recorded evidence.</li>
           </ol>
           <Link className="btn-secondary" to="/recorded">
-            Explore recorded investigation <ArrowUpRight size={16} />
+            See the recorded investigation <ArrowUpRight size={16} />
           </Link>
           <p className="subtle-text mt-4">
             Immediately available. No account, AI key, or new execution required.
@@ -77,7 +77,7 @@ export function ChooseInvestigation() {
     <div className="workspace-page">
       <PageHeading
         eyebrow="YOUR INVESTIGATION"
-        title="Which repository are we exploring?"
+        title="Choose a repository"
         description="Choose a connected repository to compare revisions and inspect its delivery evidence."
       />
       {repos.isLoading ? (
@@ -156,7 +156,7 @@ export default function OwnInvestigation() {
       </Link>
       <PageHeading
         eyebrow="YOUR REPOSITORY · SOURCE & CI"
-        title="Investigate a change."
+        title="Investigate a change"
         description="Compare immutable GitHub commits, inspect matching workflow runs, and save the evidence for your next decision."
       />
       <nav className="journey-strip investigation-journey" aria-label="Investigation stages">
@@ -464,7 +464,7 @@ export function RepositoryInvestigationList({ id }: { id: string }) {
   return (
     <section className="surface-panel">
       <span className="eyebrow">FROM UNDERSTANDING TO A DECISION</span>
-      <h2>Investigate a change in this repository.</h2>
+      <h2>Investigate a change in this repository</h2>
       <p className="subtle-text">
         Choose two versions, review the changed code, inspect the candidate’s real CI checks, and decide what
         to do next. Each investigation saves its evidence.
