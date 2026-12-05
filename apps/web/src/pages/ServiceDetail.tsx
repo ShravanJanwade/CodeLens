@@ -2,6 +2,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, GitBranch, Server, FileText, AlertTriangle } from 'lucide-react';
 import { fetchServiceDetail } from '../api';
+import { sentence } from '../text';
 
 export default function ServiceDetail() {
   const { id } = useParams();
@@ -31,7 +32,7 @@ export default function ServiceDetail() {
             <div className={!isHealthy ? 'status-dot-critical' : 'status-dot-healthy'} />
             <h1 className="text-lg font-semibold text-text-primary font-mono">{service.name}</h1>
             <span className={`badge text-2xs ${!isHealthy ? 'badge-critical' : 'badge-healthy'}`}>
-              {service.status.toUpperCase()}
+              {sentence(service.status)}
             </span>
           </div>
           <p className="text-sm text-text-secondary">

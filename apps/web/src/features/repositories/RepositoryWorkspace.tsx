@@ -4,7 +4,7 @@ import {
   GitBranch,
   Code2,
   Network,
-  Sparkles,
+  MessageSquareText,
   FlaskConical,
   ScanLine,
   ArrowLeft,
@@ -27,7 +27,7 @@ const tabs = [
   ['overview', 'Overview', ScanLine],
   ['code', 'Code', Code2],
   ['dependencies', 'File connections', Network],
-  ['ask', 'Ask CodeLens', Sparkles],
+  ['ask', 'Ask CodeLens', MessageSquareText],
   ['releases', 'Releases', FlaskConical],
   ['findings', 'Findings & review', ScanLine],
 ] as const;
@@ -158,7 +158,7 @@ export default function RepositoryWorkspace() {
             disabled={index.isPending || ['pending', 'processing'].includes(latest?.status)}
             onClick={() => (revision ? navigate({ tab: 'code' }) : index.mutate())}
           >
-            {revision ? 'Explore code & ask AI' : 'Index selected branch'} <ArrowRight size={15} />
+            {revision ? 'Read the code and ask' : 'Index selected branch'} <ArrowRight size={15} />
           </button>
         </section>
       )}
@@ -178,7 +178,7 @@ export default function RepositoryWorkspace() {
           <span>2</span>
           <div>
             <strong>Understand</strong>
-            <small>Explore code & ask AI</small>
+            <small>Read the code and ask</small>
           </div>
         </button>
         <button
@@ -340,13 +340,13 @@ export default function RepositoryWorkspace() {
           </div>
           <div className="two-column">
             <section className="surface-panel">
-              <h2>Repository intelligence</h2>
+              <h2>Overview</h2>
               <p className="subtle-text">
                 {coverage?.summary ??
-                  'Index this repository to explore files, symbols and local imports. Existing source remains available while a new revision indexes.'}
+                  'Index this repository to read its files, symbols and local imports. The current source stays available while a new revision indexes.'}
               </p>
               <div className="mt-6">
-                <h3>Start exploring</h3>
+                <h3>Start with these files</h3>
                 {repo.files.slice(0, 5).map((f) => (
                   <button className="file-item" key={f.id} onClick={() => select(f.path)}>
                     <FileCode2 size={15} />

@@ -1,0 +1,329 @@
+/* ============================================================
+   CodeLens — documentation
+   ------------------------------------------------------------
+   One readable column on the canvas, with an on-this-page list
+   beside it on wide screens. Prose, tables and code, no cards:
+   the delivery pages' tables and code blocks, at reading size.
+   ============================================================ */
+
+.doc-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-12);
+  align-items: start;
+}
+
+@media (min-width: 1200px) {
+  .doc-layout {
+    grid-template-columns: minmax(0, 720px) 196px;
+  }
+}
+
+.doc-body {
+  min-width: 0;
+}
+
+.doc-section {
+  padding-block: var(--s-8);
+  border-top: 1px solid var(--c-line);
+  scroll-margin-top: calc(var(--h-topbar) + var(--s-4));
+}
+
+.doc-section:first-child {
+  padding-top: var(--s-2);
+  border-top: 0;
+}
+
+.doc-section:focus {
+  outline: none;
+}
+
+.doc-section h2 {
+  margin-bottom: var(--s-3);
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--c-ink);
+}
+
+.doc-section h3 {
+  margin-bottom: var(--s-2);
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.doc-section p,
+.doc-list li,
+.doc-steps > li {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--c-ink-2);
+}
+
+.doc-section p + p,
+.doc-section p + .doc-table,
+.doc-section .doc-table + p,
+.doc-section .doc-list + p,
+.doc-section .doc-steps + p,
+.doc-section .doc-split + p,
+.doc-section p + .doc-code,
+.doc-section .doc-code + p,
+.doc-section p + .doc-list,
+.doc-section p + .doc-steps,
+.doc-section p + .doc-links {
+  margin-top: var(--s-4);
+}
+
+.doc-section strong {
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.doc .mono {
+  font-family: var(--font-mono);
+  font-size: var(--t-xs);
+  color: var(--c-ink);
+}
+
+/* ---- where to look first: label beside text ---- */
+
+.doc-rows {
+  display: grid;
+  margin-top: var(--s-2);
+}
+
+.doc-rows > div {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: var(--s-6);
+  padding-block: var(--s-4);
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.doc-rows > div:first-child {
+  border-top: 0;
+  padding-top: var(--s-2);
+}
+
+.doc-rows dt {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.doc-rows dd p {
+  margin-bottom: var(--s-2);
+}
+
+.doc-section .doc-note {
+  margin-top: var(--s-2);
+  font-size: var(--t-sm);
+  color: var(--c-ink-3);
+}
+
+/* ---- tables and code at reading size ---- */
+
+.doc-table {
+  margin-top: var(--s-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  background: var(--c-panel);
+}
+
+.doc-table table.data td {
+  vertical-align: top;
+  line-height: 1.55;
+  color: var(--c-ink-2);
+}
+
+.doc-table table.data td:first-child {
+  white-space: nowrap;
+}
+
+.doc-table table.data tbody tr:hover td {
+  background: transparent;
+}
+
+.doc-code {
+  margin-top: var(--s-3);
+  white-space: pre;
+}
+
+/* ---- lists ---- */
+
+.doc-list {
+  display: grid;
+  gap: var(--s-2);
+  padding-left: 1.1em;
+  list-style: disc;
+}
+
+.doc-list li::marker {
+  color: var(--c-ink-4);
+}
+
+.doc-steps {
+  display: grid;
+  gap: var(--s-4);
+  margin-top: var(--s-4);
+  padding-left: 1.4em;
+  list-style: decimal;
+}
+
+.doc-steps > li::marker {
+  font-family: var(--font-mono);
+  font-size: var(--t-xs);
+  color: var(--c-ink-3);
+}
+
+.doc-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-8);
+  margin-top: var(--s-2);
+}
+
+.doc-inline {
+  color: var(--c-brand-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--c-brand-edge);
+  text-underline-offset: 3px;
+}
+
+.doc-inline:hover {
+  text-decoration-color: currentColor;
+}
+
+.doc-links {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--s-4);
+}
+
+.doc-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 6px;
+  font-size: 0.9375rem;
+  color: var(--c-brand-ink);
+}
+
+.doc-links a svg {
+  color: var(--c-ink-4);
+  transition: transform 160ms var(--m-ease, ease);
+}
+
+.doc-links a:hover svg {
+  color: currentColor;
+  transform: translate(1px, -1px);
+}
+
+/* ---- on this page ---- */
+
+.doc-toc {
+  display: none;
+}
+
+@media (min-width: 1200px) {
+  .doc-toc {
+    position: sticky;
+    top: calc(var(--h-topbar) + var(--s-6));
+    display: block;
+    padding-left: var(--s-4);
+    border-left: 1px solid var(--c-line);
+  }
+}
+
+.doc-toc-label {
+  margin-bottom: var(--s-2);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  color: var(--c-ink-3);
+}
+
+.doc-toc ol {
+  display: grid;
+}
+
+.doc-toc a {
+  position: relative;
+  display: block;
+  padding-block: 5px;
+  font-size: var(--t-sm);
+  color: var(--c-ink-3);
+  transition: color var(--m-fast, 120ms) ease;
+}
+
+.doc-toc a:hover {
+  color: var(--c-ink);
+}
+
+.doc-toc a[aria-current='location'] {
+  color: var(--c-ink);
+}
+
+/* The current section is marked on the rule, in the one accent. */
+.doc-toc a[aria-current='location']::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: calc(-1 * var(--s-4) - 1px);
+  width: 2px;
+  border-radius: 1px;
+  background: var(--c-action, #dafa9c);
+}
+
+@media (max-width: 720px) {
+  .doc-rows > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-2);
+  }
+
+  .doc-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-6);
+  }
+
+  .doc-table table.data td:first-child {
+    white-space: normal;
+  }
+}
+
+/* On a phone a reference table reads as short blocks, one per row. */
+@media (max-width: 720px) {
+  .doc-table table.data thead {
+    display: none;
+  }
+
+  .doc-table table.data tr {
+    display: block;
+    padding: 12px var(--s-4);
+    border-bottom: 1px solid var(--c-line-soft);
+  }
+
+  .doc-table table.data tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .doc-table table.data td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc-table table.data td + td {
+    margin-top: 8px;
+  }
+
+  .doc-table table.data td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-family: var(--font-sans);
+    font-size: var(--t-xs);
+    color: var(--c-ink-3);
+  }
+}

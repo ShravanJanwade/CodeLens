@@ -94,8 +94,8 @@ export default function Repositories() {
     <div className="workspace-page">
       <PageHeading
         eyebrow="YOUR DEVELOPER WORKSPACE"
-        title="Your code. In focus."
-        description="Explore your repositories. Understand the changes. Ship with evidence."
+        title="Repositories"
+        description="The repositories you have connected: index a branch, read its code, and investigate a change against its GitHub checks."
         action={
           <button
             className="btn-primary"
@@ -111,14 +111,7 @@ export default function Repositories() {
       />
       <section className="workspace-feature">
         <div className="feature-copy">
-          <span className="feature-tag">
-            <Code2 size={14} /> YOUR NEXT STEP
-          </span>
-          <h2>
-            Understand a file.
-            <br />
-            Investigate a change.
-          </h2>
+          <h2>Connect a repository to read and investigate it</h2>
           <p>
             Choose a repository below, index its branch, and open a file. Ask about unfamiliar code, see which
             files depend on it, then compare a change with its actual GitHub checks.
@@ -305,11 +298,11 @@ export default function Repositories() {
       <section className="workflow-guide">
         <div>
           <span className="eyebrow">A CONNECTED WORKFLOW</span>
-          <h2>From the first question to the next release.</h2>
+          <h2>How a review goes</h2>
         </div>
         <div className="guide-steps">
           {[
-            ['01', 'Explore the source', 'Files, symbols, and imports at a specific revision.'],
+            ['01', 'Read the source', 'Files, symbols, and imports at a specific revision.'],
             ['02', 'Understand the change', 'Ask questions with navigable source references.'],
             ['03', 'Rehearse the release', 'Compare behavior and inspect measured evidence.'],
           ].map(([n, title, description]) => (

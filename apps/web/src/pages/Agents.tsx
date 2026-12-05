@@ -12,6 +12,7 @@ import {
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { fetchAgents } from '../api';
+import { sentence } from '../text';
 
 const ICONS: Record<string, any> = {
   orchestrator: Bot,
@@ -34,7 +35,7 @@ export default function Agents() {
   return (
     <div className="space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-xl font-semibold text-text-primary tracking-tight">Agent Activity</h1>
+        <h1 className="text-xl font-semibold text-text-primary tracking-tight">Agent activity</h1>
         <p className="text-sm text-text-secondary mt-1">AI investigation runs and tool execution history</p>
       </div>
 
@@ -69,7 +70,7 @@ export default function Agents() {
                       <span
                         className={`badge text-2xs ${run.status === 'running' ? 'badge-investigating' : 'badge-healthy'}`}
                       >
-                        {run.status.toUpperCase()}
+                        {sentence(run.status)}
                       </span>
                     </div>
                     <div className="flex items-center gap-3 text-2xs text-text-muted mt-0.5">

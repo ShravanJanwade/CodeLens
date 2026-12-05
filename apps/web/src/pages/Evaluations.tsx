@@ -55,7 +55,7 @@ export default function Evaluations() {
   return (
     <div className="space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-xl font-semibold text-text-primary tracking-tight">Agent Evaluation</h1>
+        <h1 className="text-xl font-semibold text-text-primary tracking-tight">Evaluations</h1>
         <p className="text-sm text-text-secondary mt-1">
           Measurements from persisted incident replays. Metrics appear only after a scenario completes.
         </p>

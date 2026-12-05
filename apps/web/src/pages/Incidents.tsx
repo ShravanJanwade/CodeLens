@@ -3,6 +3,7 @@ import { AlertTriangle, Filter, Search, Bot } from 'lucide-react';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchIncidents } from '../api';
+import { sentence } from '../text';
 
 const severityBadge = (s: string) => {
   const map: Record<string, string> = {
@@ -17,7 +18,7 @@ const severityBadge = (s: string) => {
 const statusBadge = (s: string) => {
   const map: Record<string, string> = {
     open: 'bg-red-500/10 text-red-400 border border-red-500/20',
-    investigating: 'bg-purple-500/10 text-purple-400 border border-purple-500/20',
+    investigating: 'bg-blue-500/10 text-blue-400 border border-blue-500/20',
     mitigating: 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/20',
     awaiting_approval: 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
     resolved: 'bg-green-500/10 text-green-400 border border-green-500/20',
@@ -77,7 +78,7 @@ export default function Incidents() {
                     : 'text-text-tertiary hover:text-text-secondary'
                 }`}
               >
-                {s === 'all' ? 'All' : s.replace('_', ' ').replace(/\b\w/g, (l) => l.toUpperCase())}
+                {s === 'all' ? 'All' : sentence(s)}
               </button>
             ),
           )}
@@ -113,11 +114,11 @@ export default function Incidents() {
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-xs text-text-muted font-mono">{incident.id}</span>
                     <span className={`badge text-2xs ${severityBadge(incident.severity || 'low')}`}>
-                      {(incident.severity || 'low').toUpperCase()}
+                      {sentence(incident.severity || 'low')}
                     </span>
                     <span className={`badge text-2xs ${statusBadge(incident.status)}`}>
                       {incident.status === 'investigating' && <Bot className="w-3 h-3" />}
-                      {incident.status.replace('_', ' ').toUpperCase()}
+                      {sentence(incident.status)}
                     </span>
                   </div>
                   <h3 className="text-sm font-medium text-text-primary group-hover:text-accent-text transition-colors">

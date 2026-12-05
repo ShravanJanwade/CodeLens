@@ -48,6 +48,8 @@ export default function ProductLayout() {
   const repositoryId = params.repoId ?? DEMO_REPO;
   const isDemo = repositoryId === DEMO_REPO;
   const isLive = repositoryId === LIVE_REPO;
+  // Diagnosis accuracy and the documentation belong to no repository.
+  const scoped = params.repoId !== undefined;
 
   useEffect(() => setMobileOpen(false), [location.pathname]);
 
@@ -127,7 +129,7 @@ export default function ProductLayout() {
           <p className="sb-caption">Examples</p>
           <NavLink
             to={`/r/${LIVE_REPO}/delivery`}
-            className={() => `sb-link ${isLive ? 'is-active-soft' : ''}`}
+            className={() => `sb-link ${scoped && isLive ? 'is-active-soft' : ''}`}
           >
             <span className="sb-glyph">
               <i className="dot dot-pass" />
@@ -136,7 +138,7 @@ export default function ProductLayout() {
           </NavLink>
           <NavLink
             to={`/r/${DEMO_REPO}/delivery`}
-            className={() => `sb-link ${isDemo ? 'is-active-soft' : ''}`}
+            className={() => `sb-link ${scoped && isDemo ? 'is-active-soft' : ''}`}
           >
             <span className="sb-glyph">
               <i className="dot dot-idle" />
@@ -210,10 +212,14 @@ export default function ProductLayout() {
             <Menu size={18} />
           </button>
           <nav className="crumbs" aria-label="Breadcrumb">
-            <Link to={`${base}/delivery`} className="truncate">
-              {overview.data?.repository.fullName.split('/').pop() ?? 'Repository'}
-            </Link>
-            <span className="crumbs-sep">/</span>
+            {scoped && (
+              <>
+                <Link to={`${base}/delivery`} className="truncate">
+                  {overview.data?.repository.fullName.split('/').pop() ?? 'Repository'}
+                </Link>
+                <span className="crumbs-sep">/</span>
+              </>
+            )}
             {runCrumb ? (
               <>
                 <Link to={`${base}/delivery`}>Delivery</Link>
@@ -255,7 +261,7 @@ export default function ProductLayout() {
           </div>
         </header>
 
-        {(isLive || isDemo) && (
+        {scoped && (isLive || isDemo) && (
           <div className="context-bar">
             {isLive ? (
               <>
