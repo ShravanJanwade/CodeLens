@@ -1,5 +1,5 @@
-import { Suspense, lazy } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Suspense, lazy, useLayoutEffect } from 'react';
+import { Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom';
 import { AppLayout } from './layouts/AppLayout';
 import ProductLayout from './layouts/ProductLayout';
 import Landing from './pages/Landing';
@@ -49,7 +49,21 @@ const ChooseInvestigation = lazy(() =>
   import('./features/releases/Investigations').then((m) => ({ default: m.ChooseInvestigation })),
 );
 
+/**
+ * A page opens at its top. Back and Forward keep the place the browser
+ * remembers, and a tab or filter, which only changes the query, stays put.
+ */
+function useOpenAtTop() {
+  const { pathname } = useLocation();
+  const arrival = useNavigationType();
+  useLayoutEffect(() => {
+    if (arrival !== 'POP') window.scrollTo(0, 0);
+  }, [pathname]);
+}
+
 export default function App() {
+  useOpenAtTop();
+
   return (
     <Suspense fallback={<Loading label="Loading…" />}>
       <Routes>
