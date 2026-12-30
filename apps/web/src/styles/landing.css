@@ -293,6 +293,15 @@
   }
 }
 
+/* Centred on the page, the links would run into the actions here. */
+@media (max-width: 1179px) {
+  .lp-nav-links {
+    position: static;
+    margin-left: auto;
+    transform: none;
+  }
+}
+
 @media (max-width: 960px) {
   .lp-nav-links,
   .lp-icon,
@@ -403,6 +412,7 @@
 }
 
 .lp-window-bar {
+  flex-shrink: 0;
   padding: 10px 16px;
   border-bottom: 1px solid var(--lp-line);
   font-size: 12px;
@@ -624,6 +634,11 @@
   transform: none;
 }
 
+/* Clear of the pause button in the corner. */
+.lp-result li:last-child {
+  padding-right: 32px;
+}
+
 .lp-result li b {
   font-weight: 600;
   color: var(--lp-ink);
@@ -671,10 +686,20 @@
   }
 }
 
+/* The card needs clear ground below the jobs, or it hides the one that failed. */
+@media (max-width: 1279px), (max-height: 839px) {
+  .lp-result {
+    display: none;
+  }
+}
+
 /* 1024-1279: tighter columns, same composition. */
 @media (min-width: 1024px) and (max-width: 1279px) {
   .lp-hero-copy {
     grid-column: 1 / span 6;
+  }
+  .lp-cta .lp-btn {
+    padding: 0 20px;
   }
   .lp-art {
     grid-column: 7 / span 6;
@@ -723,9 +748,6 @@
   }
   .lp-jobs {
     border-right: 0;
-  }
-  .lp-result {
-    display: none;
   }
   .lp-lede {
     font-size: 1.0625rem;
