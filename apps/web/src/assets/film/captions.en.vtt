@@ -1,0 +1,154 @@
+WEBVTT
+
+00:00:00.840 --> 00:00:02.040
+Your build failed.
+
+00:00:02.200 --> 00:00:03.350
+Was it your fault?
+
+00:00:03.550 --> 00:00:06.910
+Here are three failures
+from the CodeLens demo.
+
+00:00:07.070 --> 00:00:08.510
+You call the cause.
+
+00:00:08.600 --> 00:00:10.550
+Then we'll check the evidence.
+
+00:00:10.710 --> 00:00:13.420
+Round one. You edited a promo test.
+
+00:00:13.500 --> 00:00:17.340
+Now a session expires one second
+later than expected.
+
+00:00:18.120 --> 00:00:21.820
+Did your change break it,
+or is the test flaky?
+
+00:00:22.990 --> 00:00:25.650
+It's flaky. Quarantine the test.
+
+00:00:25.770 --> 00:00:29.990
+CodeLens found the same failure
+on four other branches.
+
+00:00:30.080 --> 00:00:32.420
+Across 312 runs,
+
+00:00:32.500 --> 00:00:35.860
+the test had a 17% flake rate.
+
+00:00:36.720 --> 00:00:38.020
+Round two.
+
+00:00:38.090 --> 00:00:40.780
+This time, you changed
+the discount code itself.
+
+00:00:40.910 --> 00:00:43.970
+Two promotions stack
+when only one should apply.
+
+00:00:44.280 --> 00:00:45.820
+Would you hit rerun?
+
+00:00:46.820 --> 00:00:48.110
+Check the commit.
+
+00:00:48.340 --> 00:00:49.930
+This is a new failure.
+
+00:00:50.050 --> 00:00:51.450
+The last build passed.
+
+00:00:51.510 --> 00:00:53.520
+You edited the failing module.
+
+00:00:57.180 --> 00:01:00.790
+Last round. One release
+goes to three regions.
+
+00:01:00.980 --> 00:01:02.500
+Two regions pass.
+
+00:01:02.760 --> 00:01:05.740
+The third one, Sydney, rolls back.
+
+00:01:06.100 --> 00:01:09.620
+Do you pull the release everywhere,
+or check Sydney first?
+
+00:01:11.120 --> 00:01:12.150
+Check Sydney.
+
+00:01:12.210 --> 00:01:15.780
+The orders service is missing
+a required setting.
+
+00:01:16.680 --> 00:01:21.290
+CodeLens compares the regions and shows
+you exactly which settings differ.
+
+00:01:21.490 --> 00:01:22.840
+A secret is missing.
+
+00:01:22.920 --> 00:01:25.580
+The vault path points to the wrong region.
+
+00:01:25.820 --> 00:01:30.220
+With GitHub connected, a maintainer
+can review the changes,
+
+00:01:30.280 --> 00:01:32.330
+open a pull request,
+
+00:01:32.460 --> 00:01:35.380
+or run the failed jobs again.
+
+00:01:36.210 --> 00:01:38.010
+How does CodeLens decide?
+
+00:01:38.140 --> 00:01:40.560
+It uses rules written in TypeScript.
+
+00:01:40.790 --> 00:01:42.420
+Each clue has a weight.
+
+00:01:42.540 --> 00:01:45.500
+Some clues make other explanations
+less likely.
+
+00:01:45.930 --> 00:01:47.970
+When a runner runs out of memory,
+
+00:01:48.060 --> 00:01:50.490
+unfinished tests can look like failures.
+
+00:01:50.800 --> 00:01:54.940
+So the engine discounts
+those test results.
+
+00:01:55.690 --> 00:01:57.160
+Now for the benchmark.
+
+00:01:57.290 --> 00:01:59.620
+240 synthetic failures.
+
+00:01:59.760 --> 00:02:04.250
+Matching log patterns alone
+gets 180 right.
+
+00:02:04.320 --> 00:02:07.980
+With the extra evidence,
+that jumps to 230.
+
+00:02:08.180 --> 00:02:11.150
+You can even inspect the ten it missed.
+
+00:02:11.390 --> 00:02:12.480
+Your turn.
+
+00:02:12.500 --> 00:02:15.280
+Open the demo and pick a red build.
