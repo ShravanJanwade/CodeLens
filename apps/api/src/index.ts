@@ -1056,6 +1056,18 @@ if (process.env.NODE_ENV === 'production' || process.env.SERVE_WEB === 'true') {
   if (!existsSync(path.join(webRoot, 'index.html')))
     throw new Error('Frontend build missing. Run corepack pnpm build before starting production.');
   const staticRoot = path.relative(process.cwd(), webRoot).replaceAll('\\', '/');
+  // Vite names these files after their content, so a browser can keep them for good and a
+  // copy with the right name is never out of date. The film needs the 304: Chrome asks
+  // before it plays the parts it kept, and any other answer makes it download them again.
+  app.use('/assets/*', async (c, next) => {
+    const tag = `"${path.basename(c.req.path)}"`;
+    const keep = { 'Cache-Control': 'public, max-age=31536000, immutable', ETag: tag };
+    if (c.req.header('If-None-Match')?.includes(tag)) return c.body(null, 304, keep);
+    await next();
+    if (!c.res.ok) return;
+    for (const [name, value] of Object.entries(keep)) c.header(name, value);
+    if (c.req.path.endsWith('.vtt')) c.header('Content-Type', 'text/vtt; charset=utf-8');
+  });
   app.use('*', serveStatic({ root: staticRoot }));
   app.get('/assets/*', (c) => c.notFound());
   app.get('*', serveStatic({ path: `${staticRoot}/index.html` }));

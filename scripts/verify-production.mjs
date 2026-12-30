@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,24 @@ try {
   }
   const asset = document.match(/src="(\/assets\/[^\"]+\.js)"/)[1];
   assert.equal((await fetch(base + asset)).status, 200);
-  assert.equal((await fetch(base + '/assets/missing.js')).status, 404);
+  const absent = await fetch(base + '/assets/missing.js');
+  assert.equal(absent.status, 404);
+  assert.equal(absent.headers.get('cache-control'), null, 'A missing asset must not be kept.');
+  // The film: seeking needs ranges, and without caching every visit streams it again.
+  const built = await readdir(resolve(root, 'apps/web/dist/assets'));
+  const film = await fetch(`${base}/assets/${built.find((name) => name.endsWith('.mp4'))}`, {
+    headers: { Range: 'bytes=0-1' },
+  });
+  assert.equal(film.status, 206);
+  assert.match(film.headers.get('content-range'), /^bytes 0-1\/\d+$/);
+  assert.equal(film.headers.get('content-type'), 'video/mp4');
+  assert.match(film.headers.get('cache-control'), /immutable/);
+  assert.equal((await film.arrayBuffer()).byteLength, 2);
+  const kept = await fetch(film.url, { headers: { 'If-None-Match': film.headers.get('etag') } });
+  assert.equal(kept.status, 304);
+  const captions = await fetch(`${base}/assets/${built.find((name) => name.endsWith('.vtt'))}`);
+  assert.match(captions.headers.get('content-type'), /^text\/vtt/);
+  assert.match(await captions.text(), /^WEBVTT/);
   const missing = await fetch(base + '/api/v1/missing');
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error.code, 'NOT_FOUND');
@@ -96,7 +113,7 @@ try {
   });
   assert.equal(crossSite.status, 403);
   console.log(
-    'Production smoke passed: SPA deep links, built assets, API 404s, persisted login, secure cookies, and cross-origin protection.',
+    'Production smoke passed: SPA deep links, built assets, the film, API 404s, persisted login, secure cookies, and cross-origin protection.',
   );
 } finally {
   if (server && server.exitCode === null) {

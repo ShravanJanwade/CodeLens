@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, Github, Menu, Pause, Play, X } from 'lucide-r
 import { useAuth } from '../features/auth/Auth';
 import { DEMO_REPO, LIVE_REPO } from '../features/delivery/types';
 import { Brand } from '../components/ui';
+import { FILM_LENGTH, LandingFilm, type FilmHandle } from './LandingFilm';
 
 const LIVE = `/r/${LIVE_REPO}/delivery`;
 const DEMO = `/r/${DEMO_REPO}/delivery`;
@@ -13,20 +14,27 @@ const SOURCE = 'https://github.com/ShravanJanwade/CodeLens';
 /**
  * The front page, built from the taste kit's deal for a developer tool:
  * the collage hero (the run page on a lit ground, cut by its frame, with
- * the result as a small card over its corner), a centred bar, the delivery
- * page at full size, one band of measured figures that roll in like an
- * odometer, a type-led close and a statement footer. Every figure on it is
- * measured by code in the repository.
+ * the result as a small card over its corner), a centred bar, the film with
+ * its chapters, the delivery page at full size, one band of measured figures
+ * that roll in like an odometer, a type-led close and a statement footer.
+ * Every figure on it is measured by code in the repository.
  */
 export default function Landing() {
   const auth = useAuth();
   const signedIn = Boolean(auth.data?.data.user);
+  const film = useRef<FilmHandle>(null);
+
+  // A shared link to a section, such as /#film, arrives before the page has drawn it.
+  useEffect(() => {
+    if (window.location.hash) document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+  }, []);
 
   return (
     <div className="lp">
       <LandingNav signedIn={signedIn} />
       <main>
-        <Hero />
+        <Hero onWatch={() => film.current?.watch()} />
+        <LandingFilm ref={film} />
         <DeliveryFrame />
         <Questions />
         <Proof />
@@ -119,7 +127,7 @@ function LandingNav({ signedIn }: { signedIn: boolean }) {
 
 /* ---------- hero: the collage ---------- */
 
-function Hero() {
+function Hero({ onWatch }: { onWatch: () => void }) {
   return (
     <section className="lp-hero" aria-labelledby="lp-hero-title">
       <div className="lp-wrap lp-hero-grid">
@@ -133,9 +141,18 @@ function Hero() {
             <Link className="lp-btn lp-btn-primary lp-btn-lg" to={LIVE}>
               See the live repository <ArrowRight size={16} aria-hidden />
             </Link>
-            <Link className="lp-btn lp-btn-quiet lp-btn-lg" to={DEMO}>
-              Watch the recorded demo
-            </Link>
+            <a
+              className="lp-btn lp-btn-quiet lp-btn-lg"
+              href="#film"
+              onClick={(event) => {
+                // A new tab or window still gets the plain link to the section.
+                if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                event.preventDefault();
+                onWatch();
+              }}
+            >
+              <Play size={15} aria-hidden /> Watch the film <span className="lp-btn-note">{FILM_LENGTH}</span>
+            </a>
           </div>
           <p className="lp-proofline">95.8% root-cause accuracy on 240 labelled failures</p>
         </div>
@@ -706,6 +723,7 @@ function StatementFooter() {
           <nav aria-label="Product">
             <p>Product</p>
             <Link to={LIVE}>Live repository</Link>
+            <a href="#film">Film</a>
             <Link to={DEMO}>Recorded demo</Link>
             <Link to="/benchmark">Accuracy</Link>
           </nav>

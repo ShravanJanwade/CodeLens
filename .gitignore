@@ -59,6 +59,9 @@ data/
 *.tfstate
 *.tfstate.backup
 
+# The film's full-size originals. The site has its own copy in apps/web/src/assets/film
+CodeLens-Film/
+
 # Miscellaneous
 project_setup.sh
 .wrangler/

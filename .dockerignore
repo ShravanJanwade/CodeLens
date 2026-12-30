@@ -15,6 +15,7 @@ data
 .pnpm-store
 .codelens_modules
 codelens-ai
+CodeLens-Film
 .venv
 venv
 **/__pycache__
