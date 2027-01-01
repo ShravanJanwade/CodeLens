@@ -221,7 +221,7 @@ and at the same price:
    the last snapshot to Blob Storage by itself.
 2. Open **Actions → Switch to Azure Express → Run workflow**. It takes an hour or
    two, nearly all of it waiting for Azure, and both sites are offline for 15 to
-   30 minutes of that.
+   60 minutes of that.
 
 It first asks Azure whether the environment can move. Then it rehearses next to
 it: a throwaway express environment runs copies of both apps, with demo data and
@@ -238,13 +238,15 @@ opened a site in the hour before may need that long to find it again, because DN
 answers are kept for an hour.
 
 A student or trial subscription can have only one standard environment, and the
-real one is it, so Azure may refuse the last part of the rehearsal. The workflow
-then stops and says so. Microsoft
+real one is it, so Azure may refuse to make the copies' environment one as well.
+It is then archived and restored as express instead, which is the way Microsoft
 [documents](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
-that its own migrations set the same property and keep every web address, and
-says nothing either way about one you start. Running the workflow with the
-rehearsal unticked goes ahead on that basis; the check after the switch still
-applies.
+for moving one yourself, and the copies still have to keep their web addresses.
+After that the workflow stops, because it could not try to start from a standard
+environment, as the real one does. Microsoft says its own migrations keep every
+web address, and nothing either way about one you start. Running the workflow
+with the rehearsal unticked moves the real one the same way, and the check after
+the switch still applies.
 
 To go back to a standard environment, in Cloud Shell:
 
