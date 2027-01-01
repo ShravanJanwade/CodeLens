@@ -159,6 +159,15 @@ change_mode() {
   return 1
 }
 
+# Microsoft describes archiving as something for environments that nothing runs in, so
+# a refusal may only mean that an app is awake.
+archive() {
+  change_mode "$1" Archived && return 0
+  info "trying once more in $((SLEEP_SECONDS / 60)) minutes, when its apps have gone to sleep..."
+  sleep "$SLEEP_SECONDS"
+  change_mode "$1" Archived
+}
+
 # Asking for express directly is what Microsoft says its own migrations do, and that
 # they keep the web addresses. For moving one yourself it documents two steps: archive
 # the environment, then restore it as express.
@@ -167,7 +176,7 @@ make_express() {
   local mode state domain
   read -r mode state domain < <(describe "$1") || true
   if [ "$2" = "archive" ] && [ "${mode:-}" != "Archived" ]; then
-    change_mode "$1" Archived || return 1
+    archive "$1" || return 1
   fi
   change_mode "$1" Express
 }
@@ -177,7 +186,7 @@ make_standard() {
   change_mode "$1" WorkloadProfiles && return 0
   # One environment too many is that both ways.
   case "$why" in *MaxNumberOf*) return 1 ;; esac
-  change_mode "$1" Archived && change_mode "$1" WorkloadProfiles
+  archive "$1" && change_mode "$1" WorkloadProfiles
 }
 
 # ---- steps -------------------------------------------------------------------
@@ -191,7 +200,7 @@ eligible() {
 
 check() {
   step "Check that both apps can move"
-  local mode state domain app name revision blockers link url
+  local mode state domain app name revision blockers link
   read -r mode state domain < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT in $RESOURCE_GROUP."
   info "$ENVIRONMENT is $mode ($state), at $domain"
   case "$mode" in
@@ -218,13 +227,6 @@ check() {
     [ -z "$blockers" ] || fail "$name $blockers, which express does not support. Deploy the current master of its repository, then run this again. Nothing was changed."
     info "$name is ready"
   done < "$work/apps"
-  # A switch is undone when an app does not answer after it. One that did not before
-  # would only be offline for nothing.
-  sites "$ENVIRONMENT"
-  while read -r url name; do
-    answers "$url/health" || fail "$name does not answer at $url. Get it to run first, then run this again. Nothing was changed."
-    info "$name answers at $url"
-  done < "$work/sites"
 
   if ! eligible; then
     # The environment still has links to the file shares the apps used to mount.
@@ -375,12 +377,19 @@ copies_answer() {
 # express again: that is the change itself, and the addresses must survive it.
 rehearse() {
   step "Rehearse with copies of both apps"
-  local mode state before after region name limit="" way=direct
+  local mode state before after region url name limit="" way=direct
   read -r mode state before < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT."
   if [ "$mode" != "WorkloadProfiles" ]; then
     info "$ENVIRONMENT is $mode, so there is nothing to rehearse"
     return 0
   fi
+  # A switch is undone when an app does not answer after it. One that does not answer
+  # now would only be offline for nothing.
+  sites "$ENVIRONMENT"
+  while read -r url name; do
+    answers "$url/health" || fail "$name does not answer at $url. Get it to run first, then run this again. Nothing was changed."
+    info "$name answers at $url"
+  done < "$work/sites"
   cleanup
   region="$(az rest --method get --url "$(environment_url "$ENVIRONMENT")?$environment_api" |
     jq -r '.location | ascii_downcase | gsub(" "; "")')"
@@ -410,7 +419,8 @@ rehearse() {
   if [ -n "$limit" ] || ! make_express "$REHEARSAL" direct; then
     info "trying it in two steps: archive, then restore as express"
     way=archive
-    make_express "$REHEARSAL" archive || call_off "The rehearsal environment did not become an express one. $why"
+    make_express "$REHEARSAL" archive ||
+      call_off "Both apps run on express, but moving an environment there did not work in the rehearsal. ${limit:+$limit }$why"
   fi
   read -r mode state after < <(describe "$REHEARSAL")
   [ "$after" = "$before" ] ||
