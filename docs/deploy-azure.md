@@ -222,15 +222,18 @@ and at the same price:
    30 minutes of that.
 
 It first asks Azure whether the environment can move, then does it to a
-throwaway environment with a small test app. If that app's web address changes,
-or the app does not survive, the workflow stops there and nothing has happened to
-the real one. A switch that fails is undone, and running the workflow again picks
-up one that was interrupted. At the end both apps are left to fall asleep, and
-the run's page shows how long a first visit takes.
+throwaway environment with a small test app. A student subscription can have one
+environment a region, so that one may be made in another region, which makes no
+difference to what it shows. If the test app's web address changes, or the app
+does not survive, the workflow stops there and nothing has happened to the real
+one. A switch that fails, or changes the web addresses after all, is undone, and
+running the workflow again picks up one that was interrupted. At the end both
+apps are left to fall asleep, and the run's page shows how long a first visit
+takes.
 
-A student subscription may refuse the second environment the rehearsal needs. The
-workflow then stops with Azure's message; running it with the rehearsal unticked
-goes ahead without one. Microsoft
+If Azure refuses a second environment in every region, the workflow stops and
+shows its reasons; running it with the rehearsal unticked goes ahead without one.
+Microsoft
 [documents](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
 that addresses stay the same when it migrates an environment itself, and says
 nothing either way about one you move.

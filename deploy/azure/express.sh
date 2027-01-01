@@ -16,8 +16,9 @@
 #   check      both apps are ready and Azure agrees to the change
 #   rehearse   do it to a throwaway environment first, and stop if
 #              its web address changes: links to the apps would break
-#   switch     change the real one. Both sites are offline meanwhile;
-#              Microsoft says 15 to 30 minutes
+#   switch     change the real one, and change it back if it fails or
+#              the web addresses change. Both sites are offline
+#              meanwhile; Microsoft says 15 to 30 minutes
 #   verify     both sites answer, then time a visit after they have
 #              gone back to sleep
 #   cleanup    remove the throwaway environment
@@ -30,6 +31,10 @@ set -euo pipefail
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-portfolio}"
 ENVIRONMENT="${ENVIRONMENT:-cae-portfolio}"
 REHEARSAL="${REHEARSAL:-$ENVIRONMENT-rehearsal}"
+# Where to rehearse when Azure refuses a second environment in the region of the
+# real one: a student or trial subscription can have one a region. These all offer
+# express, and where it happens makes no difference to what a rehearsal shows.
+REHEARSAL_REGIONS="${REHEARSAL_REGIONS:-canadacentral francecentral norwayeast eastus2 northeurope}"
 # Tags the subscription's policies require, as setup.sh recorded them.
 if [ -z "${AZURE_TAGS:-}" ]; then AZURE_TAGS='{}'; fi
 # How long to wait for Azure to change a mode, and how often to look.
@@ -95,14 +100,29 @@ named() {
   az resource list --resource-group "$RESOURCE_GROUP" --resource-type "Microsoft.App/$1" --query '[].name' -o tsv
 }
 
-# Ask for a mode and wait for it. Returns 1 when Azure refuses or the change fails.
+# Why Azure refused the last request, on one line. Its errors are nested, and the
+# innermost one says what is wrong. Anybody can read the notices of a run in a
+# public repository, so the subscription's id is left out.
+refusal() {
+  local text code message
+  text="$(tr -s '\r\n\t ' ' ' < "$work/refusal" | sed 's/\\"/"/g')"
+  code="$(grep -o '"code": *"[^"]*"' <<< "$text" | tail -n 1 | cut -d'"' -f4 || true)"
+  message="$(grep -o '"message": *"[^"]*"' <<< "$text" | tail -n 1 | cut -d'"' -f4 || true)"
+  if [ -n "$message" ]; then text="${code:+$code: }$message"; fi
+  cut -c1-400 <<< "${text//"$SUBSCRIPTION_ID"/<id>}"
+}
+
+# Ask for a mode and wait for it. Returns 1 when Azure refuses or the change fails,
+# and leaves the reason in $why.
+why=""
 change_mode() {
   local name="$1" mode="$2" started="$SECONDS" current="" state="" domain=""
   sign_in_again
   info "asking Azure to make $name $mode..."
   if ! az rest --method patch --url "$(environment_url "$name")?$environment_api" \
     --body "{\"properties\":{\"environmentMode\":\"$mode\"}}" -o none 2> "$work/refusal"; then
-    info "Azure refused: $(tr -s '\r\n\t ' ' ' < "$work/refusal" | cut -c1-600)"
+    why="Azure refused: $(refusal)"
+    info "$why"
     return 1
   fi
   while [ $((SECONDS - started)) -lt "$MODE_TIMEOUT_SECONDS" ]; do
@@ -117,12 +137,14 @@ change_mode() {
         fi
         ;;
       Failed | Canceled | UpgradeFailed)
-        info "the change ended as $state"
+        why="Azure reports the change as $state."
+        info "$why"
         return 1
         ;;
     esac
   done
-  info "$name is still $current ($state) after $((MODE_TIMEOUT_SECONDS / 60)) minutes"
+  why="$name was still $current ($state) after $((MODE_TIMEOUT_SECONDS / 60)) minutes."
+  info "$why"
   return 1
 }
 
@@ -183,8 +205,9 @@ check() {
       fi
     done
     if ! eligible; then
-      jq -r '.failureReasons[]? | "    \(.code): \(.message)"' "$work/verdict"
-      fail "Azure says $ENVIRONMENT cannot become an express environment yet, for the reasons above. Both apps run as before."
+      fail "Azure says $ENVIRONMENT cannot become an express environment yet. $(
+        jq -r '[.failureReasons[]? | "\(.code): \(.message)"] | join(" ")' "$work/verdict"
+      ) Both apps run as before."
     fi
   fi
   info "Azure agrees to the change"
@@ -215,33 +238,46 @@ answers() {
 # change and keeps its address.
 rehearse() {
   step "Rehearse on a throwaway environment"
-  local mode state before after location url
+  local mode state before after home region regions created="" refusals="" url
   read -r mode state before < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT."
   if [ "$mode" != "WorkloadProfiles" ]; then
     info "$ENVIRONMENT is $mode, so there is nothing to rehearse"
     return 0
   fi
   cleanup
-  location="$(az rest --method get --url "$(environment_url "$ENVIRONMENT")?$environment_api" | jq -r .location)"
-  info "creating $REHEARSAL in $location (about 3 minutes)..."
-  if ! az deployment group create --resource-group "$RESOURCE_GROUP" --name "$REHEARSAL-$(date +%s)" \
-    --template-file "$here/rehearsal.bicep" \
-    --parameters name="$REHEARSAL" location="$location" tags="$AZURE_TAGS" -o none 2> "$work/refusal"; then
-    cat "$work/refusal" >&2
-    call_off "Azure would not create a second environment to rehearse on; its reason is above. A student subscription may allow only one. To switch without a rehearsal, run this again with it turned off."
-  fi
+  home="$(az rest --method get --url "$(environment_url "$ENVIRONMENT")?$environment_api" |
+    jq -r '.location | ascii_downcase | gsub(" "; "")')"
+  regions="$home"
+  for region in $REHEARSAL_REGIONS; do
+    [ "$region" = "$home" ] || regions="$regions $region"
+  done
+  for region in $regions; do
+    info "creating $REHEARSAL in $region (about 3 minutes)..."
+    if az deployment group create --resource-group "$RESOURCE_GROUP" --name "$REHEARSAL-$(date +%s)" \
+      --template-file "$here/rehearsal.bicep" \
+      --parameters name="$REHEARSAL" location="$region" tags="$AZURE_TAGS" -o none 2> "$work/refusal"; then
+      created="$region"
+      break
+    fi
+    info "Azure refused: $(refusal)"
+    refusals="$refusals $region: $(refusal)"
+    # What a refused attempt left behind would block the next one.
+    cleanup || info "could not remove what it left behind"
+  done
+  [ -n "$created" ] ||
+    call_off "Azure would not create a second environment to rehearse on. Its reasons:$refusals To switch without a rehearsal, run this again with it turned off."
   read -r mode state before < <(describe "$REHEARSAL")
   url="https://rehearsal.$before"
   answers "$url" || call_off "The rehearsal app never answered at $url."
   info "a test app answers at $url"
-  make_express "$REHEARSAL" || call_off "The rehearsal environment did not become an express one."
+  make_express "$REHEARSAL" || call_off "The rehearsal environment did not become an express one. $why"
   read -r mode state after < <(describe "$REHEARSAL")
   [ "$after" = "$before" ] ||
     call_off "The switch would give both apps new web addresses: in the rehearsal, $before became $after."
   answers "$url" || call_off "The test app did not survive the change: $url stopped answering."
   if [ -n "${GITHUB_ENV:-}" ]; then echo "EXPRESS_WAY=$EXPRESS_WAY" >> "$GITHUB_ENV"; fi
   cleanup
-  notice "The rehearsal went well: the test app kept its web address and answers from an express environment."
+  notice "The rehearsal in $created went well: the test app kept its web address and answers from an express environment."
 }
 
 switch() {
@@ -254,29 +290,35 @@ switch() {
   fi
   info "both sites are offline from now on, for up to half an hour"
   if [ "$mode" = "Archived" ]; then
-    change_mode "$ENVIRONMENT" Express || undo
+    change_mode "$ENVIRONMENT" Express || undo "$before" "The switch failed. $why"
   else
-    make_express "$ENVIRONMENT" || undo
+    make_express "$ENVIRONMENT" || undo "$before" "The switch failed. $why"
   fi
   read -r mode state after < <(describe "$ENVIRONMENT")
+  # Links to the apps matter more than how fast they wake.
   if [ "$before" != "-" ] && [ "$after" != "$before" ]; then
-    notice "The web addresses changed: they end in $after now, not $before. Redeploy both apps, and update the links to them."
-  else
-    notice "$ENVIRONMENT is an express environment, and both web addresses are the same as before."
+    undo "$before" "The switch gave both apps new web addresses, ending in $after."
   fi
+  notice "$ENVIRONMENT is an express environment, and both web addresses are the same as before."
 }
 
+# Go back to a standard environment, and say what became of the web addresses.
+# undo <domain before the switch> <why>
 undo() {
   local mode state domain
   read -r mode state domain < <(describe "$ENVIRONMENT") || true
   if [ "${mode:-}" = "WorkloadProfiles" ] && [ "${state:-}" = "Succeeded" ]; then
-    fail "Azure did not make the change; its reason is above. Both apps run as before, at $domain."
+    fail "$2 Nothing was changed: both apps run as before, at $domain."
   fi
-  info "putting $ENVIRONMENT back as a standard environment..."
-  if change_mode "$ENVIRONMENT" WorkloadProfiles; then
-    fail "The switch failed and was undone; Azure's reason is above. Both apps run as before."
+  info "$2 Putting $ENVIRONMENT back as a standard environment..."
+  if ! change_mode "$ENVIRONMENT" WorkloadProfiles; then
+    fail "$2 Undoing it failed too. $why Run this again: it picks up where the environment is now."
   fi
-  fail "The switch failed, and so did undoing it; Azure's reasons are above. Run this again: it picks up where the environment is now."
+  read -r mode state domain < <(describe "$ENVIRONMENT")
+  if [ "$1" != "-" ] && [ "$domain" != "$1" ]; then
+    fail "$2 It was undone, but the web addresses end in $domain now, not $1. Redeploy both apps, and update the links to them."
+  fi
+  fail "$2 It was undone, and both apps run as before, at the same web addresses."
 }
 
 # Seconds until a page starts to arrive, or nothing when it does not.
