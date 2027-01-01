@@ -2,13 +2,17 @@
 // CodeLens on Azure Container Apps
 // ============================================================
 // Deployed by .github/workflows/deploy-azure.yml on every push to
-// master. The shared environment, the Azure Files share and the
+// master. The shared environment, the storage account and the
 // deployment identity are created once by deploy/azure/setup.sh;
-// this template only owns the container app.
+// this template owns the container app and the blob container its
+// database snapshots are kept in.
 //
-// Cost model: the app scales to zero replicas 30 minutes after the
-// last request and is billed nothing while it is at zero. The next
-// visit starts it again, which takes about half a minute.
+// Cost model: the app scales to zero replicas when nobody has used
+// it for a while and is billed nothing while it is at zero. The
+// next visit starts it again. In an express environment that takes
+// a few seconds and the app goes back to sleep after about five
+// idle minutes; a standard environment needs about 20 seconds and
+// waits idleShutdownSeconds.
 // ============================================================
 
 @description('Container image to run, for example ghcr.io/owner/codelens:<commit sha>.')
@@ -23,10 +27,19 @@ param location string = resourceGroup().location
 @description('Name of the container app; also the first label of its public hostname.')
 param appName string = 'codelens'
 
-@description('Environment storage definition of the Azure Files share that holds database snapshots.')
-param storageName string = 'codelens-data'
+@description('Mode of that environment. Express wakes apps faster and accepts fewer settings.')
+param environmentMode string = 'WorkloadProfiles'
 
-@description('Seconds without a request before the app scales to zero.')
+@description('Storage account that holds the database snapshots, created by setup.sh.')
+param storageAccountName string
+
+@description('Blob container for the snapshots; created here.')
+param snapshotContainer string = 'codelens-data'
+
+@description('When the signed URL the app reads and writes its snapshots with expires. Every deploy issues a new one.')
+param snapshotAccessUntil string = dateTimeAdd(utcNow('yyyy-MM-ddTHH:mm:ssZ'), 'P3Y', 'yyyy-MM-ddTHH:mm:ssZ')
+
+@description('Seconds without a request before the app scales to zero. An express environment decides this itself.')
 @minValue(300)
 param idleShutdownSeconds int = 1800
 
@@ -65,6 +78,33 @@ resource environment 'Microsoft.App/managedEnvironments@2025-01-01' existing = {
   name: environmentName
 }
 
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
+  name: storageAccountName
+
+  resource blobs 'blobServices' existing = {
+    name: 'default'
+
+    resource snapshots 'containers' = {
+      name: snapshotContainer
+      properties: {
+        publicAccess: 'None'
+      }
+    }
+  }
+}
+
+// Opens this one container to the app, for reading and replacing blobs in it.
+var snapshotAccess = storage.listServiceSas('2023-05-01', {
+  canonicalizedResource: '/blob/${storageAccountName}/${snapshotContainer}'
+  signedResource: 'c'
+  signedPermission: 'rcw'
+  signedProtocol: 'https'
+  signedExpiry: snapshotAccessUntil
+  keyToSign: 'key1'
+}).serviceSasToken
+
+var express = toLower(environmentMode) == 'express'
+
 // Known before the app exists, so APP_ORIGIN is right on the first deploy.
 var origin = 'https://${appName}.${environment.properties.defaultDomain}'
 var githubOAuth = !empty(githubClientId) && !empty(githubClientSecret)
@@ -74,6 +114,10 @@ var secrets = concat(
   [
     { name: 'jwt-secret', value: jwtSecret }
     { name: 'token-encryption-key', value: tokenEncryptionKey }
+    {
+      name: 'snapshot-url'
+      value: '${storage.properties.primaryEndpoints.blob}${snapshotContainer}?${snapshotAccess}'
+    }
   ],
   githubOAuth ? [{ name: 'github-client-secret', value: githubClientSecret }] : [],
   gemini ? [{ name: 'gemini-api-key', value: geminiApiKey }] : [],
@@ -85,10 +129,10 @@ var settings = concat(
     { name: 'NODE_ENV', value: 'production' }
     { name: 'PORT', value: '4000' }
     { name: 'APP_ORIGIN', value: origin }
-    // Local disk: SQLite must not run on the SMB share. persist-sqlite.sh
-    // restores it from PERSIST_DIR on start and snapshots it back.
+    // Local disk, which is empty on every start. persist-sqlite.sh restores the
+    // database from Blob Storage and snapshots it back.
     { name: 'DATABASE_URL', value: '/data/codelens.db' }
-    { name: 'PERSIST_DIR', value: '/persist' }
+    { name: 'PERSIST_URL', secretRef: 'snapshot-url' }
     { name: 'JWT_SECRET', secretRef: 'jwt-secret' }
     { name: 'TOKEN_ENCRYPTION_KEY', secretRef: 'token-encryption-key' }
     { name: 'AI_PROVIDER', value: aiProvider }
@@ -113,13 +157,16 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
   name: appName
   location: location
   tags: union(tags, { project: 'codelens' })
+  dependsOn: [
+    storage::blobs::snapshots
+  ]
   properties: {
     environmentId: environment.id
-    // The environment's only profile: per-second billing, scale to zero.
-    workloadProfileName: 'Consumption'
+    // A standard environment's only profile: per-second billing, scale to zero.
+    ...(express ? {} : { workloadProfileName: 'Consumption' })
     configuration: {
       activeRevisionsMode: 'Single'
-      maxInactiveRevisions: 3
+      ...(express ? {} : { maxInactiveRevisions: 3 })
       ingress: {
         external: true
         targetPort: 4000
@@ -129,8 +176,6 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
       secrets: secrets
     }
     template: {
-      // Room for the app to exit and the final database snapshot to upload.
-      terminationGracePeriodSeconds: 60
       containers: [
         {
           name: 'codelens'
@@ -140,25 +185,19 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
             memory: '1Gi'
           }
           env: settings
-          volumeMounts: [
-            {
-              volumeName: 'persist'
-              mountPath: '/persist'
-            }
-          ]
           probes: [
             {
-              // Startup runs migrations, re-seeds the demo and scores the
-              // diagnosis benchmark before the server listens.
+              // The server listens once the database is restored and the demo
+              // is seeded. Looking every second lets a waiting visitor in as
+              // soon as it does; these are the values Azure uses by default.
               type: 'Startup'
-              httpGet: {
-                path: '/health'
+              tcpSocket: {
                 port: 4000
               }
-              initialDelaySeconds: 10
-              periodSeconds: 15
-              timeoutSeconds: 5
-              failureThreshold: 10
+              initialDelaySeconds: 1
+              periodSeconds: 1
+              timeoutSeconds: 3
+              failureThreshold: 240
             }
             {
               type: 'Readiness'
@@ -166,9 +205,9 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
                 path: '/health'
                 port: 4000
               }
-              periodSeconds: 10
+              periodSeconds: 2
               timeoutSeconds: 5
-              failureThreshold: 3
+              failureThreshold: 5
             }
             {
               type: 'Liveness'
@@ -187,8 +226,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
         // One replica at most: SQLite has a single writer.
         minReplicas: 0
         maxReplicas: 1
-        cooldownPeriod: idleShutdownSeconds
-        pollingInterval: 30
+        ...(express ? {} : { cooldownPeriod: idleShutdownSeconds, pollingInterval: 30 })
         rules: [
           {
             name: 'http'
@@ -200,15 +238,6 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
           }
         ]
       }
-      volumes: [
-        {
-          name: 'persist'
-          storageType: 'AzureFile'
-          storageName: storageName
-          // The container runs as the image's `node` user (uid 1000).
-          mountOptions: 'dir_mode=0777,file_mode=0777,uid=1000,gid=1000'
-        }
-      ]
     }
   }
 }
