@@ -4,9 +4,9 @@
 # ============================================================
 # CodeLens and FluxDB run in one Container Apps environment. In a
 # standard environment, waking a sleeping app takes Azure about
-# twenty seconds; in an express one it takes a few, for the same
-# price. This changes the environment in place, so both apps keep
-# their names, settings and web addresses.
+# half a minute; in an express one it takes a few seconds, for the
+# same price. This changes the environment in place, so both apps
+# keep their names, settings and web addresses.
 #
 # The "Switch to Azure Express" workflow runs the steps one by one.
 # In Azure Cloud Shell, all of them at once:
@@ -14,8 +14,10 @@
 #   bash CodeLens/deploy/azure/express.sh
 #
 #   check      both apps are ready and Azure agrees to the change
-#   rehearse   do it to a throwaway environment first, and stop if
-#              its web address changes: links to the apps would break
+#   rehearse   run copies of both apps in a throwaway environment,
+#              time a first visit to them, and try the change on it.
+#              Stop if that is slow, or if the copies get new web
+#              addresses: links to the real apps would break
 #   switch     change the real one, and change it back if it fails or
 #              the web addresses change. Both sites are offline
 #              meanwhile; Microsoft says 15 to 30 minutes
@@ -31,10 +33,6 @@ set -euo pipefail
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-portfolio}"
 ENVIRONMENT="${ENVIRONMENT:-cae-portfolio}"
 REHEARSAL="${REHEARSAL:-$ENVIRONMENT-rehearsal}"
-# Where to rehearse when Azure refuses a second environment in the region of the
-# real one: a student or trial subscription can have one a region. These all offer
-# express, and where it happens makes no difference to what a rehearsal shows.
-REHEARSAL_REGIONS="${REHEARSAL_REGIONS:-canadacentral francecentral norwayeast eastus2 northeurope}"
 # Tags the subscription's policies require, as setup.sh recorded them.
 if [ -z "${AZURE_TAGS:-}" ]; then AZURE_TAGS='{}'; fi
 # How long to wait for Azure to change a mode, and how often to look.
@@ -42,6 +40,8 @@ MODE_TIMEOUT_SECONDS="${MODE_TIMEOUT_SECONDS:-2700}"
 POLL_SECONDS="${POLL_SECONDS:-15}"
 # Express puts an app to sleep five to six minutes after its last request.
 SLEEP_SECONDS="${SLEEP_SECONDS:-450}"
+# A first visit that takes longer than this is not worth a switch.
+WORTH_SECONDS="${WORTH_SECONDS:-15}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
@@ -87,17 +87,17 @@ describe() {
     jq -r '.properties | "\(.environmentMode // "WorkloadProfiles") \(.provisioningState) \(.defaultDomain // "-")"'
 }
 
-# Every app in the shared environment, one JSON object a line.
+# Every app in an environment, one JSON object a line.
 apps() {
   az rest --method get --url "$group_url/containerApps?$app_api" |
-    jq -c --arg environment "${ENVIRONMENT,,}" '.value[]
+    jq -c --arg environment "${1,,}" '.value[]
       | select((.properties.environmentId // .properties.managedEnvironmentId // "")
           | ascii_downcase | endswith("/managedenvironments/" + $environment))'
 }
 
-# Names of the resources of one type, so a missing one is not an error.
-named() {
-  az resource list --resource-group "$RESOURCE_GROUP" --resource-type "Microsoft.App/$1" --query '[].name' -o tsv
+# The apps in an environment as "address name" lines, in $work/sites.
+sites() {
+  apps "$1" | jq -r '[.properties.configuration.ingress.fqdn, .name] | join(" ")' | sed 's#^#https://#' > "$work/sites"
 }
 
 # Why Azure refused the last request, on one line. Its errors are nested, and the
@@ -148,19 +148,15 @@ change_mode() {
   return 1
 }
 
-# Microsoft documents archiving an environment and restoring it as an express one.
-# Asking for express directly is the same change in one step, so that is tried
-# first. The real switch repeats whichever worked in the rehearsal.
+# Asking for express directly is what Microsoft says its own migrations do, and that
+# they keep the web addresses. It also documents a way in two steps: archive the
+# environment, then restore it as express.
+# make_express <environment> <direct|archive>
 make_express() {
-  if [ "${EXPRESS_WAY:-direct}" = "direct" ]; then
-    if change_mode "$1" Express; then
-      EXPRESS_WAY=direct
-      return 0
-    fi
-    [ -z "${EXPRESS_WAY:-}" ] || return 1
-    info "trying it in two steps: archive, then restore as express"
+  if [ "$2" = "archive" ]; then
+    change_mode "$1" Archived || return 1
   fi
-  change_mode "$1" Archived && change_mode "$1" Express && EXPRESS_WAY=archive
+  change_mode "$1" Express
 }
 
 # ---- steps -------------------------------------------------------------------
@@ -181,7 +177,7 @@ check() {
     notice "$ENVIRONMENT is an express environment already."
     return 0
   fi
-  apps > "$work/apps"
+  apps "$ENVIRONMENT" > "$work/apps"
   [ -s "$work/apps" ] || fail "There are no apps in $ENVIRONMENT. Deploy them first."
   while read -r app; do
     name="$(jq -r .name <<< "$app")"
@@ -214,11 +210,13 @@ check() {
 }
 
 cleanup() {
-  if grep -qx "$REHEARSAL" <<< "$(named managedEnvironments)"; then
+  local name
+  for name in $(apps "$REHEARSAL" | jq -r .name); do
+    info "removing $name..."
+    az resource delete --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.App/containerApps --name "$name" -o none
+  done
+  if describe "$REHEARSAL" > /dev/null 2>&1; then
     info "removing $REHEARSAL..."
-    if grep -qx rehearsal <<< "$(named containerApps)"; then
-      az resource delete --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.App/containerApps --name rehearsal -o none
-    fi
     az resource delete --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.App/managedEnvironments --name "$REHEARSAL" -o none
   fi
 }
@@ -234,50 +232,129 @@ answers() {
     --max-time 60 --output /dev/null "$1"
 }
 
-# A small public image stands in for the apps, to see that an app survives the
-# change and keeps its address.
+# Seconds until a page starts to arrive, or nothing when it does not.
+visit() {
+  local seconds
+  seconds="$(curl --silent --fail --max-time 60 --output /dev/null --write-out '%{time_starttransfer}' "$1")" &&
+    printf '%.1f' "$seconds"
+}
+
+# Let the apps in $work/sites go to sleep, and say how long a first visit to each then
+# takes. Returns 1 when that is too long to be worth a switch.
+# first_visits [words to start each notice with]
+first_visits() {
+  local url name seconds slow=0
+  info "waiting $((SLEEP_SECONDS / 60)) minutes for both to go to sleep..."
+  sleep "$SLEEP_SECONDS"
+  while read -r url name; do
+    seconds="$(visit "$url/" || true)"
+    case "$seconds" in
+      "")
+        notice "${1:-}$name did not answer within a minute of waking"
+        slow=1
+        ;;
+      0.*) notice "${1:-}$name answered in $seconds seconds, so it was not asleep; somebody may have visited" ;;
+      *)
+        notice "${1:-}$name woke up and answered a first visit in $seconds seconds"
+        if [ "${seconds%.*}" -ge "$WORTH_SECONDS" ]; then slow=1; fi
+        ;;
+    esac
+  done < "$work/sites"
+  return "$slow"
+}
+
+# What rehearsal.bicep needs to copy both apps: the same images, sizes and settings,
+# but made-up secrets, and not the addresses of the real data. The copies start with
+# demo data, and keep nothing.
+copies() {
+  apps "$ENVIRONMENT" | jq -s --arg secret "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" '{
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+    contentVersion: "1.0.0.0",
+    parameters: {apps: {value: map(
+      {name, port: .properties.configuration.ingress.targetPort}
+      + (.properties.template.containers[0] | {
+          image,
+          cpu: (.resources.cpu | tostring),
+          memory: .resources.memory,
+          probes: (.probes // []),
+          env: [.env[]?
+            | select((.secretRef and (.name | endswith("_URL"))) | not)
+            | {name, value: (if .secretRef then $secret else .value // "" end)}]
+        })
+    )}}
+  }'
+}
+
+# What an app printed last, before it is removed.
+last_lines() {
+  az containerapp logs show --resource-group "$RESOURCE_GROUP" --name "$1" --tail 40 --format text \
+    > "$work/lines" 2> /dev/null || true
+  cat "$work/lines"
+  notice "The last lines of $1: $(tail -n 4 "$work/lines" | tr -s '\r\n' ' ' | cut -c1-500)"
+}
+
+# Check that every copy answers, or stop. copies_answer <what it means when one does not>
+copies_answer() {
+  local url name
+  while read -r url name; do
+    if ! answers "$url/health"; then
+      last_lines "$name"
+      call_off "$1: $name never answered at $url."
+    fi
+    info "$name answers at $url"
+  done < "$work/sites"
+}
+
+# Run copies of both apps in an express environment next to the real one, and see
+# how fast they wake. Then make that a standard environment like the real one, and
+# express again: that is the change itself, and the addresses must survive it.
 rehearse() {
-  step "Rehearse on a throwaway environment"
-  local mode state before after home region regions created="" refusals="" url
+  step "Rehearse with copies of both apps"
+  local mode state before after region name way=direct
   read -r mode state before < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT."
   if [ "$mode" != "WorkloadProfiles" ]; then
     info "$ENVIRONMENT is $mode, so there is nothing to rehearse"
     return 0
   fi
   cleanup
-  home="$(az rest --method get --url "$(environment_url "$ENVIRONMENT")?$environment_api" |
+  region="$(az rest --method get --url "$(environment_url "$ENVIRONMENT")?$environment_api" |
     jq -r '.location | ascii_downcase | gsub(" "; "")')"
-  regions="$home"
-  for region in $REHEARSAL_REGIONS; do
-    [ "$region" = "$home" ] || regions="$regions $region"
-  done
-  for region in $regions; do
-    info "creating $REHEARSAL in $region (about 3 minutes)..."
-    if az deployment group create --resource-group "$RESOURCE_GROUP" --name "$REHEARSAL-$(date +%s)" \
-      --template-file "$here/rehearsal.bicep" \
-      --parameters name="$REHEARSAL" location="$region" tags="$AZURE_TAGS" -o none 2> "$work/refusal"; then
-      created="$region"
-      break
-    fi
-    info "Azure refused: $(refusal)"
-    refusals="$refusals $region: $(refusal)"
-    # What a refused attempt left behind would block the next one.
-    cleanup || info "could not remove what it left behind"
-  done
-  [ -n "$created" ] ||
-    call_off "Azure would not create a second environment to rehearse on. Its reasons:$refusals To switch without a rehearsal, run this again with it turned off."
+  copies > "$work/copies.json"
+  info "creating $REHEARSAL in $region, with a copy of both apps (about 3 minutes)..."
+  if ! az deployment group create --resource-group "$RESOURCE_GROUP" --name "$REHEARSAL-$(date +%s)" \
+    --template-file "$here/rehearsal.bicep" --parameters "@$work/copies.json" \
+    --parameters name="$REHEARSAL" location="$region" tags="$AZURE_TAGS" -o none 2> "$work/refusal"; then
+    for name in $(apps "$REHEARSAL" | jq -r .name); do last_lines "$name"; done
+    call_off "Azure could not run copies of both apps in an express environment. $(refusal)"
+  fi
   read -r mode state before < <(describe "$REHEARSAL")
-  url="https://rehearsal.$before"
-  answers "$url" || call_off "The rehearsal app never answered at $url."
-  info "a test app answers at $url"
-  make_express "$REHEARSAL" || call_off "The rehearsal environment did not become an express one. $why"
+  sites "$REHEARSAL"
+  copies_answer "The apps do not run on express"
+  first_visits "On express, " ||
+    call_off "On express, a first visit is not fast enough to be worth the switch."
+
+  # A switch is undone the same way. Here Azure may refuse, because it makes a second
+  # standard environment; undoing the real switch does not.
+  if ! change_mode "$REHEARSAL" WorkloadProfiles; then
+    case "$why" in
+      *MaxNumberOf*) call_off "Both apps run on express, but this subscription cannot rehearse the change itself. $why So it is not proven that their web addresses stay the same; Microsoft says they do when it moves an environment. If that is enough, run this again with the rehearsal turned off." ;;
+      *) call_off "Both apps run on express, but an express environment could not be made a standard one, so a switch that goes wrong could not be undone. $why" ;;
+    esac
+  fi
+  if ! make_express "$REHEARSAL" direct; then
+    info "trying it in two steps: archive, then restore as express"
+    way=archive
+    make_express "$REHEARSAL" archive || call_off "The rehearsal environment did not become an express one. $why"
+  fi
   read -r mode state after < <(describe "$REHEARSAL")
   [ "$after" = "$before" ] ||
     call_off "The switch would give both apps new web addresses: in the rehearsal, $before became $after."
-  answers "$url" || call_off "The test app did not survive the change: $url stopped answering."
-  if [ -n "${GITHUB_ENV:-}" ]; then echo "EXPRESS_WAY=$EXPRESS_WAY" >> "$GITHUB_ENV"; fi
+  copies_answer "The copies did not survive the change"
+  # The real switch takes the way that worked here.
+  EXPRESS_WAY="$way"
+  if [ -n "${GITHUB_ENV:-}" ]; then echo "EXPRESS_WAY=$way" >> "$GITHUB_ENV"; fi
   cleanup
-  notice "The rehearsal in $created went well: the test app kept its web address and answers from an express environment."
+  notice "The rehearsal went well: copies of both apps run on express, and kept their web addresses through the change."
 }
 
 switch() {
@@ -292,7 +369,7 @@ switch() {
   if [ "$mode" = "Archived" ]; then
     change_mode "$ENVIRONMENT" Express || undo "$before" "The switch failed. $why"
   else
-    make_express "$ENVIRONMENT" || undo "$before" "The switch failed. $why"
+    make_express "$ENVIRONMENT" "${EXPRESS_WAY:-direct}" || undo "$before" "The switch failed. $why"
   fi
   read -r mode state after < <(describe "$ENVIRONMENT")
   # Links to the apps matter more than how fast they wake.
@@ -321,35 +398,17 @@ undo() {
   fail "$2 It was undone, and both apps run as before, at the same web addresses."
 }
 
-# Seconds until a page starts to arrive, or nothing when it does not.
-visit() {
-  local seconds
-  seconds="$(curl --silent --fail --max-time 60 --output /dev/null --write-out '%{time_starttransfer}' "$1")" &&
-    printf '%.1f' "$seconds"
-}
-
 verify() {
   step "Check both sites"
-  local name host url seconds
-  apps | jq -r '[.name, .properties.configuration.ingress.fqdn] | join(" ")' > "$work/sites"
+  local url name
+  sites "$ENVIRONMENT"
   [ -s "$work/sites" ] || fail "There are no apps in $ENVIRONMENT."
-  while read -r name host; do
-    url="https://$host"
+  while read -r url name; do
     answers "$url/health" ||
       fail "$name does not answer at $url. Its logs: az containerapp logs show -g $RESOURCE_GROUP -n $name --tail 200"
     info "$name answers at $url"
   done < "$work/sites"
-  info "waiting $((SLEEP_SECONDS / 60)) minutes for both to go to sleep..."
-  sleep "$SLEEP_SECONDS"
-  while read -r name host; do
-    url="https://$host"
-    seconds="$(visit "$url/" || true)"
-    case "$seconds" in
-      "") notice "$name did not answer within a minute of waking ($url)" ;;
-      0.*) notice "$name answered in $seconds seconds, so it was not asleep; somebody may have visited ($url)" ;;
-      *) notice "$name woke up and answered a first visit in $seconds seconds ($url)" ;;
-    esac
-  done < "$work/sites"
+  first_visits || true
 }
 
 steps=("$@")

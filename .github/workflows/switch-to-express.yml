@@ -1,15 +1,15 @@
 name: Switch to Azure Express
 
 # Moves the environment CodeLens and FluxDB share to Azure Container Apps
-# express, which wakes a sleeping app in a few seconds instead of about twenty,
-# for the same price. Run it once, by hand, when both projects have deployed a
+# express, which wakes a sleeping app in a few seconds instead of about half a
+# minute, for the same price. Run it once, by hand, when both projects have deployed a
 # version that keeps its data in Blob Storage. See docs/deploy-azure.md.
 
 on:
   workflow_dispatch:
     inputs:
       rehearse:
-        description: Try it on a throwaway environment first, and stop if the web addresses would change
+        description: Try it with copies of both apps first, and stop unless their web addresses stay the same
         type: boolean
         default: true
 
@@ -46,7 +46,7 @@ jobs:
       - name: Check that both apps can move
         run: bash deploy/azure/express.sh check
 
-      - name: Rehearse on a throwaway environment
+      - name: Rehearse with copies of both apps
         if: inputs.rehearse
         run: bash deploy/azure/express.sh rehearse
 

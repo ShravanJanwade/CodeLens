@@ -210,7 +210,7 @@ and would put it back.
 ## Moving an older environment to express
 
 An environment the setup script made before January 2027 is a standard one,
-where Azure takes about twenty seconds to wake a sleeping app. The **Switch to
+where a first visit to a sleeping app takes about half a minute. The **Switch to
 Azure Express** workflow changes it in place, for CodeLens and FluxDB together
 and at the same price:
 
@@ -221,22 +221,23 @@ and at the same price:
    two, nearly all of it waiting for Azure, and both sites are offline for 15 to
    30 minutes of that.
 
-It first asks Azure whether the environment can move, then does it to a
-throwaway environment with a small test app. A student subscription can have one
-environment a region, so that one may be made in another region, which makes no
-difference to what it shows. If the test app's web address changes, or the app
-does not survive, the workflow stops there and nothing has happened to the real
-one. A switch that fails, or changes the web addresses after all, is undone, and
-running the workflow again picks up one that was interrupted. At the end both
-apps are left to fall asleep, and the run's page shows how long a first visit
-takes.
+It first asks Azure whether the environment can move. Then it rehearses next to
+it: a throwaway express environment runs copies of both apps, with demo data and
+made-up secrets, and the run's page shows how long a first visit to each takes.
+That environment is made a standard one and express again, which is the change
+itself, to see that the copies keep their web addresses. If anything goes wrong,
+the workflow stops there and nothing has happened to the real one. A switch that
+fails, or changes the web addresses after all, is undone, and running the
+workflow again picks up one that was interrupted. At the end both apps are left
+to fall asleep, and the run's page shows how long a first visit takes now.
 
-If Azure refuses a second environment in every region, the workflow stops and
-shows its reasons; running it with the rehearsal unticked goes ahead without one.
-Microsoft
+A student or trial subscription can have only one standard environment, and the
+real one is it, so Azure may refuse the last part of the rehearsal. The workflow
+then stops and says so. Microsoft
 [documents](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
-that addresses stay the same when it migrates an environment itself, and says
-nothing either way about one you move.
+that its own migrations set the same property and keep every web address, and
+says nothing either way about one you start. Running the workflow with the
+rehearsal unticked goes ahead on that basis.
 
 To go back to a standard environment, in Cloud Shell:
 

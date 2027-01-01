@@ -3,8 +3,8 @@
 // ============================================================
 // Created once by setup.sh and shared with FluxDB. An express
 // environment wakes a sleeping app in a few seconds, where a
-// standard (workload profiles) one takes about twenty, and costs
-// the same. It offers fewer features: no mounted file shares, no
+// standard (workload profiles) one takes about half a minute, and
+// costs the same. It offers fewer features: no mounted file shares, no
 // cron scale rules, no custom domains. Neither app needs them.
 //
 // No log destination is configured, so nothing is stored in, or

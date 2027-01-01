@@ -11,8 +11,8 @@
 // it for a while and is billed nothing while it is at zero. The
 // next visit starts it again. In an express environment that takes
 // a few seconds and the app goes back to sleep after about five
-// idle minutes; a standard environment needs about 20 seconds and
-// waits idleShutdownSeconds.
+// idle minutes; a standard environment needs about half a minute
+// and waits idleShutdownSeconds.
 // ============================================================
 
 @description('Container image to run, for example ghcr.io/owner/codelens:<commit sha>.')
