@@ -8,7 +8,6 @@ import { eq } from '@codelens/db';
 import { createLLMProvider } from '@codelens/ai';
 import { getDb, schema } from '@codelens/db';
 import { DEFAULT_LIMITS } from '@codelens/shared';
-import { parseSource } from './source-parser';
 import { resolveLocalImport, workspacePackages } from './import-resolution';
 import { githubToken } from './identity';
 const execute = promisify(execFile);
@@ -287,6 +286,9 @@ export async function analyzeRepository(
     let snippets = '';
     let symbolCount = 0;
     const analyzedFiles: Array<{ path: string; language: string; imports: string[] }> = [];
+    // The parser brings in the whole TypeScript compiler, so it is loaded for an
+    // analysis rather than every time the server starts.
+    const { parseSource } = await import('./source-parser');
     for (const [index, file] of sourceFiles.entries()) {
       const content = fs.readFileSync(file, 'utf8');
       if (content.includes('\0')) {

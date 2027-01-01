@@ -1,16 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { eq, and } from '@codelens/db';
-import { getDb, schema } from '@codelens/db';
+import { getDb, schema, workspaceRoot as root } from '@codelens/db';
 import { variants } from '@codelens/taskforge';
 import { analyzeRepository } from '../services/analyzer';
 
 const execute = promisify(execFile);
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 export const FIXTURE_ID = 'taskforge';
 let preparing: ReturnType<typeof prepare> | undefined;
 

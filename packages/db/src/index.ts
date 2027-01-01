@@ -27,6 +27,7 @@ export {
   lte,
   ne,
   not,
+  notInArray,
   or,
   sql,
 } from 'drizzle-orm';
@@ -34,6 +35,7 @@ import fs from 'fs';
 import path from 'node:path';
 import { databasePath } from './database-path';
 
+export { workspaceRoot } from './workspace-root';
 export * from './schema';
 export * as schema from './schema';
 export * as pipeline from './pipeline-schema';

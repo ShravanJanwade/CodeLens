@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
@@ -31,34 +30,51 @@ const env = {
   GITHUB_CLIENT_SECRET: '',
 };
 validateConfig(env);
-let server,
-  output = '';
-try {
-  await promisify(execFile)(
-    process.execPath,
-    ['--import', 'tsx', resolve(root, 'packages/db/src/migrate.ts')],
-    { cwd: resolve(root, 'apps/api'), env },
-  );
-  server = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
-    cwd: resolve(root, 'apps/api'),
+const base = `http://127.0.0.1:${port}`;
+let server;
+
+/** Starts the app the way the container does, and waits until it answers. */
+async function start() {
+  let output = '';
+  server = spawn(process.execPath, [resolve(root, 'scripts/start-production.mjs')], {
+    cwd: root,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stdout.on('data', (d) => (output += d));
   server.stderr.on('data', (d) => (output += d));
-  const base = `http://127.0.0.1:${port}`;
-  let ready = false;
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 100 && server.exitCode === null; attempt++) {
     try {
-      if ((await fetch(`${base}/health`)).ok) {
-        ready = true;
-        break;
-      }
+      if ((await fetch(`${base}/health`)).ok) return;
     } catch {}
-    if (server.exitCode !== null) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  assert(ready, `Production API failed to start: ${output}`);
+  assert.fail(`Production API failed to start: ${output}`);
+}
+
+async function stop() {
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
+  const exited = new Promise((resolve) => server.once('exit', resolve));
+  server.kill('SIGTERM');
+  await exited;
+}
+
+const data = async (path, options) => (await (await fetch(base + path, options)).json()).data;
+
+/** What the public demo needs, rebuilt by every start. */
+async function checkDemo() {
+  const demo = '/api/v1/repositories/demo-commerce-platform';
+  const { environments, stats } = await data(`${demo}/delivery-overview`);
+  assert.equal(environments.length, 5);
+  assert(stats.diagnosedFailures >= 5);
+  const benchmark = await data('/api/v1/diagnosis/benchmark');
+  assert(benchmark.categoryAccuracy >= 0.85, `Diagnosis accuracy is ${benchmark.categoryAccuracy}.`);
+  return { runs: stats.windowRuns, scoredAt: benchmark.ranAt };
+}
+
+try {
+  await start();
+  const firstStart = await checkDemo();
   let document = '';
   for (const route of ['/', '/login', '/repositories', '/investigations']) {
     const response = await fetch(base + route);
@@ -112,15 +128,20 @@ try {
     headers: { Origin: 'https://untrusted.example', Cookie: session },
   });
   assert.equal(crossSite.status, 403);
+
+  // Waking up: the same database again. Accounts stay and the demo is rebuilt, not added to.
+  await stop();
+  await start();
+  const secondStart = await checkDemo();
+  assert.equal(secondStart.runs, firstStart.runs);
+  assert(secondStart.scoredAt > firstStart.scoredAt, 'Each start scores the engine it runs.');
+  const { user } = await data('/api/v1/auth/status', { headers: { Cookie: session } });
+  assert.equal(user.email, 'smoke@example.test');
   console.log(
-    'Production smoke passed: SPA deep links, built assets, the film, API 404s, persisted login, secure cookies, and cross-origin protection.',
+    'Production smoke passed: SPA deep links, built assets, the film, API 404s, the demo, persisted login, secure cookies, cross-origin protection, and a second start.',
   );
 } finally {
-  if (server && server.exitCode === null) {
-    const exited = new Promise((resolve) => server.once('exit', resolve));
-    server.kill('SIGTERM');
-    await exited;
-  }
+  await stop();
   assert(
     directory.startsWith(join(tmpdir(), 'codelens-production-')),
     'Refuse cleanup outside the generated test directory.',
