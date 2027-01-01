@@ -18,7 +18,7 @@ request.
 > **[Open the recorded demo →](https://codelens.icygrass-95174406.westus2.azurecontainerapps.io/demo)**
 > A seeded five-service monorepo with 41 pipeline runs across three production
 > regions. Both sleep when nobody is using them, so the first load after a quiet
-> spell takes about a minute.
+> spell takes a few seconds longer.
 
 ---
 
