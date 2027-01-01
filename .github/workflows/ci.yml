@@ -54,23 +54,30 @@ jobs:
           jwt="$(openssl rand -hex 32)"
           key="$(openssl rand -hex 32)"
           site=http://127.0.0.1:4000
+          # Milliseconds since the machine started. Its wall clock can be corrected
+          # in the middle of a measurement.
+          clock() {
+            local up
+            read -r up _ < /proc/uptime
+            echo "${up/./}0"
+          }
           # As much CPU and memory as on Azure. A visitor waits for this start, so
           # one that has become slow fails here.
           boot() {
-            began="$(date +%s%3N)"
+            began="$(clock)"
             docker run --detach --name codelens-ci --network host --cpus 0.5 --memory 1g \
               --env APP_ORIGIN=https://codelens.example.com \
               --env JWT_SECRET="$jwt" --env TOKEN_ENCRYPTION_KEY="$key" \
               --env PERSIST_URL codelens:ci
             until curl --silent --fail "$site/health" > /dev/null; do
-              if [ $(($(date +%s%3N) - began)) -gt 15000 ]; then
+              if [ $(($(clock) - began)) -gt 15000 ]; then
                 docker logs codelens-ci
                 echo "::error::CodeLens did not answer within 15 seconds of starting"
                 return 1
               fi
               sleep 0.05
             done
-            waited="$(($(date +%s%3N) - began))"
+            waited="$(($(clock) - began))"
             # The app's own account of it, so that a slow start explains itself.
             own="$(curl --silent --fail "$site/health" |
               jq -r '.startup | "\(.ms) ms of it in the app: \(.steps // {} | to_entries | map("\(.key) \(.value)") | join(", "))"')"
