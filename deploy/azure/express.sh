@@ -18,9 +18,10 @@
 #              time a first visit to them, and try the change on it.
 #              Stop if that is slow, or if the copies get new web
 #              addresses: links to the real apps would break
-#   switch     change the real one, and change it back if it fails or
-#              the web addresses change. Both sites are offline
-#              meanwhile; Microsoft says 15 to 30 minutes
+#   switch     change the real one, and change it back if that fails or
+#              an app does not answer at its old web address. Both
+#              sites are offline meanwhile; Microsoft says 15 to 30
+#              minutes
 #   verify     both sites answer, then time a visit after they have
 #              gone back to sleep
 #   cleanup    remove the throwaway environment
@@ -42,6 +43,9 @@ POLL_SECONDS="${POLL_SECONDS:-15}"
 SLEEP_SECONDS="${SLEEP_SECONDS:-450}"
 # A first visit that takes longer than this is not worth a switch.
 WORTH_SECONDS="${WORTH_SECONDS:-15}"
+# How long an app may need to answer after a change. Microsoft says that one takes
+# 15 to 30 minutes.
+ANSWER_SECONDS="${ANSWER_SECONDS:-1800}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
@@ -97,7 +101,8 @@ apps() {
 
 # The apps in an environment as "address name" lines, in $work/sites.
 sites() {
-  apps "$1" | jq -r '[.properties.configuration.ingress.fqdn, .name] | join(" ")' | sed 's#^#https://#' > "$work/sites"
+  apps "$1" | jq -r '.name as $name | .properties.configuration.ingress.fqdn // empty | . + " " + $name' |
+    sed 's#^#https://#' > "$work/sites"
 }
 
 # Why Azure refused the last request, on one line. Its errors are nested, and the
@@ -116,11 +121,14 @@ refusal() {
 # and leaves the reason in $why.
 why=""
 change_mode() {
-  local name="$1" mode="$2" started="$SECONDS" current="" state="" domain=""
+  local name="$1" mode="$2" started="$SECONDS" current="" state="" domain="" url change
+  url="$(environment_url "$name")?$environment_api"
   sign_in_again
   info "asking Azure to make $name $mode..."
-  if ! az rest --method patch --url "$(environment_url "$name")?$environment_api" \
-    --body "{\"properties\":{\"environmentMode\":\"$mode\"}}" -o none 2> "$work/refusal"; then
+  # Azure wants the location in every change, also when it stays the same.
+  if ! change="$(az rest --method get --url "$url" 2> "$work/refusal" |
+    jq -c --arg mode "$mode" '{location, properties: {environmentMode: $mode}}')" ||
+    ! az rest --method patch --url "$url" --body "$change" -o none 2> "$work/refusal"; then
     why="Azure refused: $(refusal)"
     info "$why"
     return 1
@@ -170,7 +178,7 @@ eligible() {
 
 check() {
   step "Check that both apps can move"
-  local mode state domain app name revision blockers link
+  local mode state domain app name revision blockers link url
   read -r mode state domain < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT in $RESOURCE_GROUP."
   info "$ENVIRONMENT is $mode ($state), at $domain"
   if [ "$mode" = "Express" ]; then
@@ -191,6 +199,15 @@ check() {
     [ -z "$blockers" ] || fail "$name $blockers, which express does not support. Deploy the current master of its repository, then run this again. Nothing was changed."
     info "$name is ready"
   done < "$work/apps"
+  # A switch is undone when an app does not answer after it. One that did not before
+  # would only be offline for nothing.
+  if [ "$mode" = "WorkloadProfiles" ]; then
+    sites "$ENVIRONMENT"
+    while read -r url name; do
+      answers "$url/health" || fail "$name does not answer at $url. Get it to run first, then run this again. Nothing was changed."
+      info "$name answers at $url"
+    done < "$work/sites"
+  fi
 
   if ! eligible; then
     # The environment still has links to the file shares the apps used to mount.
@@ -227,21 +244,46 @@ call_off() {
   fail "$* $ENVIRONMENT was not touched, and both apps run as before."
 }
 
+# The IP address of a site right now. DNS answers are kept for an hour, and a changed
+# environment may have another address, so this asks Azure's own name servers. Prints
+# nothing when that does not work.
+address() {
+  local server answer
+  server="$(dig -4 +short NS "${1#*.*.}" 2> /dev/null | tail -n 1)" || return 0
+  answer="$(dig -4 +short A "$1" "@$server" 2> /dev/null | tail -n 1)" || return 0
+  # The name may stand for another one, which nobody has asked for before.
+  if [[ "$answer" == *. ]]; then answer="$(dig -4 +short A "$answer" 2> /dev/null | tail -n 1)" || return 0; fi
+  if [[ "$answer" =~ ^[0-9.]+$ ]]; then echo "$answer"; fi
+}
+
+# fetch <url> [curl options]
+fetch() {
+  local url="$1" host ip
+  shift
+  host="$(cut -d/ -f3 <<< "$url")"
+  ip="$(address "$host")"
+  curl --silent --show-error --fail ${ip:+--resolve "$host:443:$ip"} "$@" "$url"
+}
+
+# Wait for a page to answer.
 answers() {
-  curl --silent --show-error --fail --retry 30 --retry-delay 5 --retry-all-errors --retry-max-time 300 \
-    --max-time 60 --output /dev/null "$1"
+  local started="$SECONDS"
+  until fetch "$1" --max-time 60 --output /dev/null; do
+    [ $((SECONDS - started)) -lt "$ANSWER_SECONDS" ] || return 1
+    sleep "$POLL_SECONDS"
+  done
 }
 
 # Seconds until a page starts to arrive, or nothing when it does not.
 visit() {
   local seconds
-  seconds="$(curl --silent --fail --max-time 60 --output /dev/null --write-out '%{time_starttransfer}' "$1")" &&
+  seconds="$(fetch "$1" --max-time 60 --output /dev/null --write-out '%{time_starttransfer}')" &&
     printf '%.1f' "$seconds"
 }
 
 # How much of a first visit was the app's own start. Only CodeLens says.
 own_start() {
-  curl --silent --max-time 10 "$1/health" | jq -r '.startup.ms // empty | (. / 100 | round) / 10' 2> /dev/null || true
+  fetch "$1/health" --max-time 10 | jq -r '.startup.ms // empty | (. / 100 | round) / 10' 2> /dev/null || true
 }
 
 # Let the apps in $work/sites go to sleep, and say how long a first visit to each then
@@ -343,7 +385,7 @@ rehearse() {
   # standard environment; undoing the real switch does not.
   if ! change_mode "$REHEARSAL" WorkloadProfiles; then
     case "$why" in
-      *MaxNumberOf*) call_off "Both apps run on express, but this subscription cannot rehearse the change itself. $why So it is not proven that their web addresses stay the same; Microsoft says they do when it moves an environment. If that is enough, run this again with the rehearsal turned off." ;;
+      *MaxNumberOf*) call_off "Both apps run on express, but this subscription cannot rehearse the change itself. $why So it is not proven that their web addresses stay the same. Microsoft says they do when it moves an environment, and the switch is undone if an app does not answer at its old one. If that is enough, run this again with the rehearsal turned off." ;;
       *) call_off "Both apps run on express, but an express environment could not be made a standard one, so a switch that goes wrong could not be undone. $why" ;;
     esac
   fi
@@ -365,12 +407,14 @@ rehearse() {
 
 switch() {
   step "Switch $ENVIRONMENT to express"
-  local mode state before after
+  local mode state before after url name
   read -r mode state before < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT."
   if [ "$mode" = "Express" ] && [ "$state" = "Succeeded" ]; then
     info "it is one already"
     return 0
   fi
+  # The addresses people have links to.
+  sites "$ENVIRONMENT"
   info "both sites are offline from now on, for up to half an hour"
   if [ "$mode" = "Archived" ]; then
     change_mode "$ENVIRONMENT" Express || undo "$before" "The switch failed. $why"
@@ -382,13 +426,17 @@ switch() {
   if [ "$before" != "-" ] && [ "$after" != "$before" ]; then
     undo "$before" "The switch gave both apps new web addresses, ending in $after."
   fi
-  notice "$ENVIRONMENT is an express environment, and both web addresses are the same as before."
+  while read -r url name; do
+    answers "$url/health" || undo "$before" "After the switch, $name did not answer at $url."
+    info "$name answers at $url"
+  done < "$work/sites"
+  notice "$ENVIRONMENT is an express environment, and both apps answer at the same web addresses as before. If one does not open on a computer that used it in the last hour, give it an hour: until then the computer may look for it in the old place."
 }
 
 # Go back to a standard environment, and say what became of the web addresses.
 # undo <domain before the switch> <why>
 undo() {
-  local mode state domain
+  local mode state domain url name
   read -r mode state domain < <(describe "$ENVIRONMENT") || true
   if [ "${mode:-}" = "WorkloadProfiles" ] && [ "${state:-}" = "Succeeded" ]; then
     fail "$2 Nothing was changed: both apps run as before, at $domain."
@@ -401,7 +449,10 @@ undo() {
   if [ "$1" != "-" ] && [ "$domain" != "$1" ]; then
     fail "$2 It was undone, but the web addresses end in $domain now, not $1. Redeploy both apps, and update the links to them."
   fi
-  fail "$2 It was undone, and both apps run as before, at the same web addresses."
+  while read -r url name; do
+    answers "$url/health" || fail "$2 It was undone, but $name still does not answer at $url. Redeploy it."
+  done < "$work/sites"
+  fail "$2 It was undone, and both apps answer as before, at the same web addresses."
 }
 
 verify() {

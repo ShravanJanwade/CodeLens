@@ -228,10 +228,14 @@ it: a throwaway express environment runs copies of both apps, with demo data and
 made-up secrets, and the run's page shows how long a first visit to each takes.
 That environment is made a standard one and express again, which is the change
 itself, to see that the copies keep their web addresses. If anything goes wrong,
-the workflow stops there and nothing has happened to the real one. A switch that
-fails, or changes the web addresses after all, is undone, and running the
-workflow again picks up one that was interrupted. At the end both apps are left
-to fall asleep, and the run's page shows how long a first visit takes now.
+the workflow stops there and nothing has happened to the real one.
+
+After the switch itself, both apps have to answer at the web addresses they had
+before. If one does not, or the switch fails, it is undone. Running the workflow
+again picks up one that was interrupted. At the end both apps are left to fall
+asleep, and the run's page shows how long a first visit takes now. A computer that
+opened a site in the hour before may need that long to find it again, because DNS
+answers are kept for an hour.
 
 A student or trial subscription can have only one standard environment, and the
 real one is it, so Azure may refuse the last part of the rehearsal. The workflow
@@ -239,7 +243,8 @@ then stops and says so. Microsoft
 [documents](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
 that its own migrations set the same property and keep every web address, and
 says nothing either way about one you start. Running the workflow with the
-rehearsal unticked goes ahead on that basis.
+rehearsal unticked goes ahead on that basis; the check after the switch still
+applies.
 
 To go back to a standard environment, in Cloud Shell:
 
