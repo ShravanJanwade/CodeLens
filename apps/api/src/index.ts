@@ -1072,9 +1072,13 @@ if (process.env.NODE_ENV === 'production' || process.env.SERVE_WEB === 'true') {
   app.get('/assets/*', (c) => c.notFound());
   app.get('*', serveStatic({ path: `${staticRoot}/index.html` }));
 }
-if (process.env.CODELENS_TEST !== 'true')
-  serve({ fetch: app.fetch, port }, (info) => {
-    startWorker();
-    void ensureLiveExample().catch((error) => console.error('Could not register the live example:', error));
-    console.log(`CodeLens API listening on http://localhost:${info.port}`);
-  });
+export const server =
+  process.env.CODELENS_TEST === 'true'
+    ? undefined
+    : serve({ fetch: app.fetch, port }, (info) => {
+        startWorker();
+        void ensureLiveExample().catch((error) =>
+          console.error('Could not register the live example:', error),
+        );
+        console.log(`CodeLens API listening on http://localhost:${info.port}`);
+      });

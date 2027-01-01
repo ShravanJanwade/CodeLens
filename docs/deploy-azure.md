@@ -4,13 +4,19 @@ CodeLens runs as one container on Azure Container Apps. It sleeps when nobody
 is using it and wakes on the next visit, which keeps a year of hosting well
 inside the $100 Azure for Students credit, shared with FluxDB.
 
-- **Sleeps after 30 idle minutes.** Zero replicas cost nothing. The next visit
-  starts it again; the first page load waits about a minute while the image is
-  pulled, the database is restored and the demo is re-seeded.
+- **Sleeps when nobody is using it.** Zero replicas cost nothing, and the next
+  visit starts it again. The environment is an
+  [express](https://learn.microsoft.com/en-us/azure/container-apps/express-overview)
+  one: it stops the app about five minutes after the last request, and wakes it
+  in a few seconds.
+- **Starts fast.** The API is compiled into one bundle when the image is built,
+  and the demo is seeded in a single transaction, so the server answers about a
+  second after its container starts. CI starts the image on half a core, as Azure
+  does, prints the time and fails when it passes 15 seconds.
 - **Keeps its data.** SQLite stays on the container's local disk, where it is
-  fast and safe, and `deploy/azure/persist-sqlite.sh` copies it to an Azure
-  Files share every minute when something changed and again on every stop. The
-  next start restores the newest copy.
+  fast and safe, and `deploy/azure/persist-sqlite.sh` copies it to Azure Blob
+  Storage every minute when something changed and again on every stop. The next
+  start restores the newest copy.
 - **Deploys itself.** Every push to `master` builds the image, publishes it to
   GitHub Container Registry and updates the app.
 
@@ -20,7 +26,7 @@ inside the $100 Azure for Students credit, shared with FluxDB.
 | --- | --- | --- |
 | Container Apps environment `cae-portfolio` | Shared with FluxDB. No dedicated plan and no Log Analytics workspace. | $0 |
 | Container app `codelens` (0.5 vCPU, 1 GiB) | Billed per second, only while running. | $0 for the first ~100 running hours a month (free grant), then about $0.05/hour |
-| Storage account + 5 GiB `codelens-data` share | Database snapshots. Billed for the few MB used. | a few cents a month |
+| Storage account, container `codelens-data` | Database snapshots. Billed for the few MB used. | a few cents a month |
 | GitHub Container Registry | Holds the image. Free for public images. | $0 (Azure Container Registry would be ~$5/month) |
 | Managed identity, budget alert | Deploy sign-in and spend emails. | $0 |
 
@@ -32,7 +38,7 @@ while busy, which is why nothing here is always on. (Prices are East US list
 prices and vary a little by region.)
 
 `apps/web/public/robots.txt` asks search crawlers not to crawl the demo, since
-every crawler visit would wake it for half an hour.
+every crawler visit would wake it.
 
 ## Step 1 — Get this on `master`
 
@@ -55,8 +61,8 @@ The deploy workflow only runs from `master`. Merge the pull request that added
 
 It takes about five minutes and is safe to run again. It creates (or reuses,
 if you already ran the FluxDB one) the resource group `rg-portfolio`, the
-environment, the storage account and share, the managed identity GitHub
-Actions signs in as, and a monthly budget that emails you. The last lines print
+environment, the storage account, the managed identity GitHub Actions signs in
+as, and a monthly budget that emails you. The last lines print
 the address CodeLens will have, of the form
 `https://codelens.<random-name>.<region>.azurecontainerapps.io`.
 
@@ -106,9 +112,14 @@ kept in the container app, so later deploys reuse them.
 curl https://codelens.<your-domain>/health
 ```
 
-Then open the address in a browser and go to `/demo`. If you came back after
-30 quiet minutes, the first load waits for the app to start; that is the
-scale-to-zero working.
+Then open the address in a browser and go to `/demo`. After a quiet spell the
+first load waits a few seconds for the app to start; that is the scale-to-zero
+working. To keep it awake for an interview, and then let it sleep again:
+
+```bash
+az containerapp update -n codelens -g rg-portfolio --min-replicas 1
+az containerapp update -n codelens -g rg-portfolio --min-replicas 0
+```
 
 Logs are streamed rather than stored (storing them in Log Analytics is billed
 per GB). While the app is running:
@@ -117,7 +128,8 @@ per GB). While the app is running:
 az containerapp logs show -n codelens -g rg-portfolio --follow --tail 200
 ```
 
-Lines starting with `[persist]` come from the snapshot wrapper.
+Lines starting with `[persist]` come from the snapshot wrapper, and `[startup]`
+says how long each part of a start took.
 
 ## GitHub sign-in
 
@@ -163,7 +175,7 @@ workflow.
 | `GEMINI_API_KEY` | secret | Switches `AI_PROVIDER` from `demo` to `gemini`. |
 | `GH_SYNC_TOKEN` | secret | Read-only token for the live example's Actions logs; `live-example-token.sh` sets it. |
 | `GEMINI_MODEL` | variable | Model for Gemini, default `gemini-2.5-flash`. |
-| `IDLE_SHUTDOWN_SECONDS` | variable | Idle time before scaling to zero, default `1800`, minimum `300`. |
+| `IDLE_SHUTDOWN_SECONDS` | variable | Idle time before scaling to zero in a standard environment, default `1800`, minimum `300`. An express one decides this itself. |
 | `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY` | secrets | Override the generated values, for example to keep Render's. |
 
 GitHub secret names cannot start with `GITHUB_`, hence `GH_OAUTH_…`.
@@ -195,6 +207,40 @@ minute before it forwards. Browsers remember the redirect for a day. Don't run a
 Blueprint sync from `render.yaml` afterwards: it still describes the full app
 and would put it back.
 
+## Moving an older environment to express
+
+An environment the setup script made before January 2027 is a standard one,
+where Azure takes about twenty seconds to wake a sleeping app. The **Switch to
+Azure Express** workflow changes it in place, for CodeLens and FluxDB together
+and at the same price:
+
+1. Let both projects deploy their current `master`. Older versions kept their
+   data on an Azure Files share, which express cannot mount; the deploy copies
+   the last snapshot to Blob Storage by itself.
+2. Open **Actions → Switch to Azure Express → Run workflow**. It takes an hour or
+   two, nearly all of it waiting for Azure, and both sites are offline for 15 to
+   30 minutes of that.
+
+It first asks Azure whether the environment can move, then does it to a
+throwaway environment with a small test app. If that app's web address changes,
+or the app does not survive, the workflow stops there and nothing has happened to
+the real one. A switch that fails is undone, and running the workflow again picks
+up one that was interrupted. At the end both apps are left to fall asleep, and
+the run's page shows how long a first visit takes.
+
+A student subscription may refuse the second environment the rehearsal needs. The
+workflow then stops with Azure's message; running it with the rehearsal unticked
+goes ahead without one. Microsoft
+[documents](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
+that addresses stay the same when it migrates an environment itself, and says
+nothing either way about one you move.
+
+To go back to a standard environment, in Cloud Shell:
+
+```bash
+az containerapp env update -n cae-portfolio -g rg-portfolio --environment-mode workloadprofiles
+```
+
 ## Keeping an eye on the credit
 
 - Remaining credit: <https://www.microsoftazuresponsorships.com/Balance>, or the
@@ -205,7 +251,7 @@ and would put it back.
   month, and when the forecast passes $8. Twelve months of $8 is the whole
   credit; normal use is far below it.
 - To stop CodeLens completely: `az containerapp delete -n codelens -g rg-portfolio`.
-  The snapshots stay in the file share, and the next deploy restores them.
+  The snapshots stay in Blob Storage, and the next deploy restores them.
 - To remove everything for both projects: `az group delete -n rg-portfolio`.
 
 ## Troubleshooting
@@ -216,11 +262,9 @@ values with `TAG_OWNER`, `TAG_COST_CENTER` or `TAG_IAC_MANAGED`, add missing tag
 with `EXTRA_TAGS='Name=value'`, and re-run.
 
 **`ExpressEnvironmentResourceNotSupported` ('Storage' resources are not supported
-on express environments).** Newer Azure CLI versions create a lighter "express"
-environment by default, and express can't mount the file share. The script
-creates the environment from `deploy/azure/environment.bicep`, which asks for a
-standard one (`environmentMode: WorkloadProfiles`), and replaces an empty express
-environment it finds; pull the latest script and re-run.
+on express environments).** A version from before January 2027, which mounts a
+file share, is being deployed to an express environment. Deploy the current
+`master`, or run the latest setup script.
 
 **The environment fails in one region with an Azure-side error** (for example
 "There is not enough space on the disk"). The script removes the half-created

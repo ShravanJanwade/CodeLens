@@ -84,12 +84,43 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      # The app has to be in the environment's region, and the template leaves
+      # out what an express environment does not accept.
+      - name: Look up the environment and the storage account
+        id: azure
+        env:
+          SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          ENVIRONMENT: ${{ vars.AZURE_CONTAINERAPPS_ENVIRONMENT }}
+        run: |
+          set -euo pipefail
+          environment="$(az rest --method get --url "https://management.azure.com/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/managedEnvironments/$ENVIRONMENT?api-version=2026-07-01")"
+          storage="$(az storage account list --resource-group "$RESOURCE_GROUP" --query "[?tags.portfolio=='shared'] | [0].name" -o tsv)"
+          if [ -z "$storage" ]; then
+            echo "::error::$RESOURCE_GROUP has no storage account for the database snapshots. Run deploy/azure/setup.sh first."
+            exit 1
+          fi
+          {
+            jq -r '"location=\(.location)", "mode=\(.properties.environmentMode // "WorkloadProfiles")"' <<< "$environment"
+            echo "storage=$storage"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Bring the database over if it is still on Azure Files
+        env:
+          SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          STORAGE_ACCOUNT: ${{ steps.azure.outputs.storage }}
+        run: bash deploy/azure/import-snapshot.sh "$APP_NAME" codelens-data codelens.db
+
       - name: Deploy
         id: deploy
         env:
           SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           ENVIRONMENT: ${{ vars.AZURE_CONTAINERAPPS_ENVIRONMENT }}
+          ENVIRONMENT_MODE: ${{ steps.azure.outputs.mode }}
+          LOCATION: ${{ steps.azure.outputs.location }}
+          STORAGE_ACCOUNT: ${{ steps.azure.outputs.storage }}
           IMAGE: ${{ steps.image.outputs.name }}:${{ github.sha }}
           IDLE_SHUTDOWN_SECONDS: ${{ vars.IDLE_SHUTDOWN_SECONDS }}
           AZURE_TAGS: ${{ vars.AZURE_TAGS }}
@@ -122,15 +153,15 @@ jobs:
           if [ -n "$sync_token" ]; then echo "::add-mask::$sync_token"; fi
           ai_provider=demo
           if [ -n "$GEMINI_API_KEY" ]; then ai_provider=gemini; fi
-          location="$(az resource show --resource-group "$RESOURCE_GROUP" --name "$ENVIRONMENT" \
-            --resource-type Microsoft.App/managedEnvironments --query location -o tsv)"
           # Tags the subscription's policies require, as setup.sh recorded them.
           required_tags="${AZURE_TAGS:-}"
           if [ -z "$required_tags" ]; then required_tags='{}'; fi
           jq -n \
             --arg image "$IMAGE" \
             --arg environment "$ENVIRONMENT" \
-            --arg location "$location" \
+            --arg mode "$ENVIRONMENT_MODE" \
+            --arg location "$LOCATION" \
+            --arg storage "$STORAGE_ACCOUNT" \
             --argjson idle "${IDLE_SHUTDOWN_SECONDS:-1800}" \
             --argjson tags "$required_tags" \
             --arg jwt "$jwt" \
@@ -139,14 +170,17 @@ jobs:
             --arg githubSecret "$GH_OAUTH_CLIENT_SECRET" \
             --arg ai "$ai_provider" \
             --arg geminiKey "$GEMINI_API_KEY" \
-            --arg geminiModel "${GEMINI_MODEL:-gemini-2.5-flash}"             --arg syncToken "$sync_token" \
+            --arg geminiModel "${GEMINI_MODEL:-gemini-2.5-flash}" \
+            --arg syncToken "$sync_token" \
             '{
               "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
               contentVersion: "1.0.0.0",
               parameters: {
                 image: {value: $image},
                 environmentName: {value: $environment},
+                environmentMode: {value: $mode},
                 location: {value: $location},
+                storageAccountName: {value: $storage},
                 idleShutdownSeconds: {value: $idle},
                 tags: {value: $tags},
                 jwtSecret: {value: $jwt},
@@ -173,8 +207,8 @@ jobs:
           URL: ${{ steps.deploy.outputs.url }}
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
         run: |
-          # The first request starts the app from zero: image pull, database
-          # restore, migrations and the demo seed take a minute or two.
+          # The new image is pulled for the first time here, so this start takes
+          # longer than the ones visitors wait for.
           for _ in $(seq 1 30); do
             if curl -fsS --max-time 60 "$URL/health" > /dev/null; then
               echo "Healthy: $URL"

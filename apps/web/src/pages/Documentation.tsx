@@ -237,7 +237,7 @@ export default function Documentation() {
             </dl>
             <p className="doc-note">
               The hosted copy scales to zero when nobody is using it, so the first load after an idle spell
-              takes about a minute.
+              takes a few seconds longer.
             </p>
           </section>
 

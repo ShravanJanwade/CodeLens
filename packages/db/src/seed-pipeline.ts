@@ -18,11 +18,12 @@
 //     the demo changes with it.
 // ============================================================
 
-import { getDb } from './index';
+import { getDb, type AppDatabase } from './index';
 import * as core from './schema';
 import * as pipe from './pipeline-schema';
 import { diagnose, type FailureContext, type FailingTest } from '@codelens/shared';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
+import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 
 export const DEMO_REPO_ID = 'demo-commerce-platform';
 const DEMO_OWNER = 'northwind';
@@ -1378,21 +1379,33 @@ const FLAKY_ROSTER = [
 // Seed
 // ============================================================
 
-export async function seedPipelineDemo() {
-  const db = getDb();
+type Transaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
 
+/**
+ * Rebuilds the demo in a single transaction. The hosted app sleeps when nobody
+ * is using it and does this every time it wakes, with a visitor waiting, and
+ * committing the thousand-odd rows one at a time was most of that wait. It also
+ * means a start that is cut short leaves the previous demo in place.
+ */
+export async function seedPipelineDemo() {
+  return getDb().transaction((tx) => rebuildDemo(tx));
+}
+
+/** Several rows to a statement, well inside SQLite's limit on bound values. */
+async function insertAll<T extends SQLiteTable>(db: Transaction, table: T, rows: T['$inferInsert'][]) {
+  for (let i = 0; i < rows.length; i += 200) await db.insert(table).values(rows.slice(i, i + 200));
+}
+
+async function rebuildDemo(db: Transaction) {
   // Idempotent: wipe the demo repository's rows and rebuild. Scoped
   // to DEMO_REPO_ID so a real connected repository is never touched.
-  await db.delete(pipe.pipelineDiagnoses).where(eq(pipe.pipelineDiagnoses.runId, '__never__'));
-  const existingRuns = await db
+  const demoRuns = db
     .select({ id: pipe.pipelineRuns.id })
     .from(pipe.pipelineRuns)
     .where(eq(pipe.pipelineRuns.repositoryId, DEMO_REPO_ID));
-  for (const run of existingRuns) {
-    await db.delete(pipe.pipelineDiagnoses).where(eq(pipe.pipelineDiagnoses.runId, run.id));
-    await db.delete(pipe.pipelineStages).where(eq(pipe.pipelineStages.runId, run.id));
-    await db.delete(pipe.environmentDeployments).where(eq(pipe.environmentDeployments.runId, run.id));
-  }
+  await db.delete(pipe.pipelineDiagnoses).where(inArray(pipe.pipelineDiagnoses.runId, demoRuns));
+  await db.delete(pipe.pipelineStages).where(inArray(pipe.pipelineStages.runId, demoRuns));
+  await db.delete(pipe.environmentDeployments).where(inArray(pipe.environmentDeployments.runId, demoRuns));
   await db.delete(pipe.pipelineRuns).where(eq(pipe.pipelineRuns.repositoryId, DEMO_REPO_ID));
   await db.delete(pipe.flakyTests).where(eq(pipe.flakyTests.repositoryId, DEMO_REPO_ID));
   await db.delete(pipe.environments).where(eq(pipe.environments.repositoryId, DEMO_REPO_ID));
@@ -1443,8 +1456,10 @@ export async function seedPipelineDemo() {
     error: null,
   });
 
-  for (const f of files) {
-    await db.insert(core.repositoryFiles).values({
+  await insertAll(
+    db,
+    core.repositoryFiles,
+    files.map((f) => ({
       id: `demo-file-${f.path.replace(/[^a-z0-9]/gi, '-')}`,
       repositoryId: DEMO_REPO_ID,
       analysisRunId,
@@ -1458,19 +1473,21 @@ export async function seedPipelineDemo() {
       symbols: '[]',
       contentHash: null,
       updatedAt: iso(18 * MIN),
-    });
-  }
+    })),
+  );
 
-  for (const [i, e] of edges.entries()) {
-    await db.insert(core.repositoryEdges).values({
+  await insertAll(
+    db,
+    core.repositoryEdges,
+    edges.map((e, i) => ({
       id: `demo-edge-${i}`,
       repositoryId: DEMO_REPO_ID,
       analysisRunId,
       sourcePath: e.source,
       targetPath: e.target,
       kind: e.kind,
-    });
-  }
+    })),
+  );
 
   // ---- Environments ----
   const envIds = new Map<string, string>();
@@ -1545,6 +1562,13 @@ export async function seedPipelineDemo() {
   const liveVersion = new Map<string, string>();
   const versionFor = (runNumber: number) => `2024.9.${runNumber - 2100}`;
   const stats = new Map<string, { durations: number[]; total: number; success: number; last: string }>();
+
+  // Collected here and written after the loop, each table before the
+  // ones that refer to it.
+  const runs: (typeof pipe.pipelineRuns.$inferInsert)[] = [];
+  const stages: (typeof pipe.pipelineStages.$inferInsert)[] = [];
+  const deployments: (typeof pipe.environmentDeployments.$inferInsert)[] = [];
+  const diagnoses: (typeof pipe.pipelineDiagnoses.$inferInsert)[] = [];
 
   for (const scenario of all) {
     const specs = topology(scenario.tier);
@@ -1625,7 +1649,7 @@ export async function seedPipelineDemo() {
     const finished = scenario.status === 'success' || scenario.status === 'failed';
     const queuedMs = intBetween(2, 46) * 1000;
 
-    await db.insert(pipe.pipelineRuns).values({
+    runs.push({
       id: runId,
       repositoryId: DEMO_REPO_ID,
       pipelineId,
@@ -1648,7 +1672,7 @@ export async function seedPipelineDemo() {
     });
 
     for (const r of resolved) {
-      await db.insert(pipe.pipelineStages).values({
+      stages.push({
         id: `${runId}-${r.spec.key}`,
         runId,
         stageKey: r.spec.key,
@@ -1671,7 +1695,7 @@ export async function seedPipelineDemo() {
 
       // A successful deploy stage lands a deployment record.
       if (r.spec.kind === 'deploy' && r.status === 'success' && r.spec.envKey) {
-        await db.insert(pipe.environmentDeployments).values({
+        deployments.push({
           id: `${runId}-deploy-${r.spec.envKey}`,
           environmentId: envIds.get(r.spec.envKey)!,
           runId,
@@ -1695,7 +1719,7 @@ export async function seedPipelineDemo() {
 
       // A failed deploy records the rollback that followed.
       if (r.spec.kind === 'deploy' && r.status === 'failed' && r.spec.envKey) {
-        await db.insert(pipe.environmentDeployments).values({
+        deployments.push({
           id: `${runId}-deploy-${r.spec.envKey}`,
           environmentId: envIds.get(r.spec.envKey)!,
           runId,
@@ -1748,7 +1772,7 @@ export async function seedPipelineDemo() {
       const verdict = diagnose(context);
       const computeMs = performance.now() - t0;
 
-      await db.insert(pipe.pipelineDiagnoses).values({
+      diagnoses.push({
         id: `${runId}-diagnosis`,
         runId,
         stageKey: broken.spec.key,
@@ -1780,6 +1804,11 @@ export async function seedPipelineDemo() {
     if (startedIso > entry.last) entry.last = startedIso;
     stats.set(pipelineId, entry);
   }
+
+  await insertAll(db, pipe.pipelineRuns, runs);
+  await insertAll(db, pipe.pipelineStages, stages);
+  await insertAll(db, pipe.environmentDeployments, deployments);
+  await insertAll(db, pipe.pipelineDiagnoses, diagnoses);
 
   // ---- Reconcile what is actually live ----
   // Every deployment was written as 'superseded' because, at the time
@@ -1834,8 +1863,10 @@ export async function seedPipelineDemo() {
   }
 
   // ---- Flake roster ----
-  for (const [i, f] of FLAKY_ROSTER.entries()) {
-    await db.insert(pipe.flakyTests).values({
+  await insertAll(
+    db,
+    pipe.flakyTests,
+    FLAKY_ROSTER.map((f, i) => ({
       id: `demo-flaky-${i}`,
       repositoryId: DEMO_REPO_ID,
       testName: f.testName,
@@ -1848,8 +1879,8 @@ export async function seedPipelineDemo() {
       quarantined: f.quarantined,
       firstSeenAt: iso(60 * DAY),
       lastFailedAt: iso(f.lastFailedAgo),
-    });
-  }
+    })),
+  );
 
   return {
     repositoryId: DEMO_REPO_ID,

@@ -13,7 +13,8 @@
 // the benchmark page moves with it.
 // ============================================================
 
-import { getDb, diagnosisBenchmarkRuns, diagnosisBenchmarkCases } from '@codelens/db';
+import { pathToFileURL } from 'node:url';
+import { desc, getDb, notInArray, diagnosisBenchmarkRuns, diagnosisBenchmarkCases } from '@codelens/db';
 import { diagnose, DIAGNOSIS_ENGINE_VERSION } from '@codelens/shared';
 import type { DiagnosisSignal } from '@codelens/shared';
 import { v4 as uuid } from 'uuid';
@@ -195,43 +196,55 @@ function round(n: number, places: number): number {
 // Persistence + CLI
 // ============================================================
 
+/** Scores kept in the database. The hosted app adds one every time it wakes. */
+const KEPT_RUNS = 100;
+
 export async function runBenchmark(perGenerator = 10): Promise<BenchmarkReport> {
   const cases = buildBenchmarkCorpus(perGenerator);
   const report = scoreCorpus(cases);
-  const db = getDb();
 
-  // Keep the corpus in the database too, so the benchmark page can
-  // show which cases exist without re-running the generator.
-  await db.delete(diagnosisBenchmarkCases);
-  for (const c of cases) {
-    await db.insert(diagnosisBenchmarkCases).values({
-      id: c.id,
-      label: c.label,
-      expectedCategory: c.expectedCategory,
-      expectedAction: c.expectedAction,
-      fixture: JSON.stringify(c.context),
-      createdAt: report.ranAt,
+  // One transaction: the hosted app scores the corpus each time it starts,
+  // and a commit for every case took ten times as long as the scoring.
+  await getDb().transaction(async (db) => {
+    // Keep the corpus in the database too, so the benchmark page can
+    // show which cases exist without re-running the generator.
+    await db.delete(diagnosisBenchmarkCases);
+    await db.insert(diagnosisBenchmarkCases).values(
+      cases.map((c) => ({
+        id: c.id,
+        label: c.label,
+        expectedCategory: c.expectedCategory,
+        expectedAction: c.expectedAction,
+        fixture: JSON.stringify(c.context),
+        createdAt: report.ranAt,
+      })),
+    );
+
+    await db.insert(diagnosisBenchmarkRuns).values({
+      id: uuid(),
+      engineVersion: report.engineVersion,
+      totalCases: report.totalCases,
+      correctCategory: report.correctCategory,
+      correctAction: report.correctAction,
+      categoryAccuracy: report.categoryAccuracy,
+      actionAccuracy: report.actionAccuracy,
+      meanConfidence: report.meanConfidence,
+      p50ComputeMs: report.p50ComputeMs,
+      p95ComputeMs: report.p95ComputeMs,
+      easyAccuracy: report.easyAccuracy,
+      hardAccuracy: report.hardAccuracy,
+      hardCases: report.hardCases,
+      perCategory: JSON.stringify(report.perCategory),
+      confusion: JSON.stringify(report.confusion),
+      ablation: JSON.stringify(report.ablation),
+      ranAt: report.ranAt,
     });
-  }
-
-  await db.insert(diagnosisBenchmarkRuns).values({
-    id: uuid(),
-    engineVersion: report.engineVersion,
-    totalCases: report.totalCases,
-    correctCategory: report.correctCategory,
-    correctAction: report.correctAction,
-    categoryAccuracy: report.categoryAccuracy,
-    actionAccuracy: report.actionAccuracy,
-    meanConfidence: report.meanConfidence,
-    p50ComputeMs: report.p50ComputeMs,
-    p95ComputeMs: report.p95ComputeMs,
-    easyAccuracy: report.easyAccuracy,
-    hardAccuracy: report.hardAccuracy,
-    hardCases: report.hardCases,
-    perCategory: JSON.stringify(report.perCategory),
-    confusion: JSON.stringify(report.confusion),
-    ablation: JSON.stringify(report.ablation),
-    ranAt: report.ranAt,
+    const latest = db
+      .select({ id: diagnosisBenchmarkRuns.id })
+      .from(diagnosisBenchmarkRuns)
+      .orderBy(desc(diagnosisBenchmarkRuns.ranAt))
+      .limit(KEPT_RUNS);
+    await db.delete(diagnosisBenchmarkRuns).where(notInArray(diagnosisBenchmarkRuns.id, latest));
   });
 
   return report;
@@ -289,7 +302,7 @@ function printReport(report: BenchmarkReport) {
 }
 
 // Run directly: tsx src/pipeline/benchmark.ts [perGenerator]
-if (process.argv[1] && process.argv[1].includes('benchmark')) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const per = Number(process.argv[2] ?? 10);
   runBenchmark(Number.isFinite(per) && per > 0 ? per : 10)
     .then((report) => {

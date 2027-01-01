@@ -1,9 +1,7 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { workspaceRoot } from './workspace-root';
 
-const packageDirectory = path.dirname(fileURLToPath(import.meta.url));
-const workspaceRoot = path.resolve(packageDirectory, '../../..');
 dotenv.config({ path: path.join(workspaceRoot, '.env') });
 
 /**
