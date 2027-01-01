@@ -74,6 +74,8 @@ async function checkDemo() {
 
 try {
   await start();
+  const { startup } = await (await fetch(`${base}/health`)).json();
+  assert(startup.ms > 0 && startup.steps.migrations >= 0, '/health does not say how long the start took.');
   const firstStart = await checkDemo();
   let document = '';
   for (const route of ['/', '/login', '/repositories', '/investigations']) {

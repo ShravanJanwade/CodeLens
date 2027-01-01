@@ -113,8 +113,10 @@ curl https://codelens.<your-domain>/health
 ```
 
 Then open the address in a browser and go to `/demo`. After a quiet spell the
-first load waits a few seconds for the app to start; that is the scale-to-zero
-working. To keep it awake for an interview, and then let it sleep again:
+first load waits for Azure to wake the app: a few seconds in an express
+environment, about half a minute in a standard one. `startup` in the answer above
+says how much of that was the app's own start. To keep it awake for an interview,
+and then let it sleep again:
 
 ```bash
 az containerapp update -n codelens -g rg-portfolio --min-replicas 1

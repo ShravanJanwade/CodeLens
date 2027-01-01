@@ -239,11 +239,16 @@ visit() {
     printf '%.1f' "$seconds"
 }
 
+# How much of a first visit was the app's own start. Only CodeLens says.
+own_start() {
+  curl --silent --max-time 10 "$1/health" | jq -r '.startup.ms // empty | (. / 100 | round) / 10' 2> /dev/null || true
+}
+
 # Let the apps in $work/sites go to sleep, and say how long a first visit to each then
 # takes. Returns 1 when that is too long to be worth a switch.
 # first_visits [words to start each notice with]
 first_visits() {
-  local url name seconds slow=0
+  local url name seconds own slow=0
   info "waiting $((SLEEP_SECONDS / 60)) minutes for both to go to sleep..."
   sleep "$SLEEP_SECONDS"
   while read -r url name; do
@@ -255,7 +260,8 @@ first_visits() {
         ;;
       0.*) notice "${1:-}$name answered in $seconds seconds, so it was not asleep; somebody may have visited" ;;
       *)
-        notice "${1:-}$name woke up and answered a first visit in $seconds seconds"
+        own="$(own_start "$url")"
+        notice "${1:-}$name woke up and answered a first visit in $seconds seconds${own:+, $own of them its own start}"
         if [ "${seconds%.*}" -ge "$WORTH_SECONDS" ]; then slow=1; fi
         ;;
     esac

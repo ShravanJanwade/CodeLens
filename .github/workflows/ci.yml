@@ -70,7 +70,11 @@ jobs:
               fi
               sleep 0.05
             done
-            echo "::notice title=Start-up::$1: answering $(($(date +%s%3N) - began)) ms after docker run, on half a core"
+            waited="$(($(date +%s%3N) - began))"
+            # The app's own account of it, so that a slow start explains itself.
+            own="$(curl --silent --fail "$site/health" |
+              jq -r '.startup | "\(.ms) ms of it in the app: \(.steps // {} | to_entries | map("\(.key) \(.value)") | join(", "))"')"
+            echo "::notice title=Start-up::$1: answering $waited ms after docker run, on half a core; $own"
           }
           # Prints the HTTP status of a sign-up or sign-in.
           account() {

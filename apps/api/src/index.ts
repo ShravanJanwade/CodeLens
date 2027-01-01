@@ -27,6 +27,7 @@ import { repositoryRoutes } from './routes/repositories';
 import { deliveryRoutes } from './routes/delivery';
 import { deliveryActionRoutes } from './routes/delivery-actions';
 import { startIndex } from './services/repository-sync';
+import { startup } from './startup';
 
 type Variables = { userId: string; requestId: string };
 const app = new Hono<{ Variables: Variables }>();
@@ -319,7 +320,12 @@ app.route('/api/v1', pipelineRoutes);
 app.route('/api/v1', deliveryActionRoutes);
 
 app.get('/health', async (c) =>
-  c.json({ status: 'ok', services: { api: true, database: true, ai: provider.name }, time: now() }),
+  c.json({
+    status: 'ok',
+    services: { api: true, database: true, ai: provider.name },
+    startup: startup.report,
+    time: now(),
+  }),
 );
 
 app.get('/metrics', async (c) => {
