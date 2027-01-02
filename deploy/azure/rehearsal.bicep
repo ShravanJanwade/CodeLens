@@ -1,9 +1,9 @@
 // ============================================================
 // A throwaway environment to rehearse the express switch on
 // ============================================================
-// An express environment with a copy of each app in it, next to
-// the real one. A student subscription can have one standard
-// environment, and the real one is it; express ones do not count.
+// An express environment with a copy of each app in it. A student
+// subscription can have one environment in each region, so this one
+// goes into another region than the real one.
 //
 // Created and removed by express.sh. The copies sleep at zero
 // replicas, so the whole thing costs nothing that shows on a bill.

@@ -8,10 +8,14 @@ name: Switch to Azure Express
 on:
   workflow_dispatch:
     inputs:
-      rehearse:
-        description: Try it with copies of both apps first, and stop unless their web addresses stay the same
-        type: boolean
-        default: true
+      rehearsal:
+        description: Try it with copies of both apps first
+        type: choice
+        default: yes, then switch if they keep their web addresses
+        options:
+          - yes, then switch if they keep their web addresses
+          - yes, but stop if only part of it can be tried
+          - no, switch right away
 
 permissions:
   contents: read
@@ -34,6 +38,7 @@ jobs:
       SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       ENVIRONMENT: ${{ vars.AZURE_CONTAINERAPPS_ENVIRONMENT }}
+      STRICT: ${{ startsWith(inputs.rehearsal, 'yes, but') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,7 +52,7 @@ jobs:
         run: bash deploy/azure/express.sh check
 
       - name: Rehearse with copies of both apps
-        if: inputs.rehearse
+        if: ${{ !startsWith(inputs.rehearsal, 'no') }}
         run: bash deploy/azure/express.sh rehearse
 
       # Both sites are offline during this step.
@@ -58,5 +63,5 @@ jobs:
         run: bash deploy/azure/express.sh verify
 
       - name: Remove what a stopped rehearsal left behind
-        if: always() && inputs.rehearse
+        if: ${{ always() && !startsWith(inputs.rehearsal, 'no') }}
         run: bash deploy/azure/express.sh cleanup

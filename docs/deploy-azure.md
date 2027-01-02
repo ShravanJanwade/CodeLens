@@ -219,13 +219,17 @@ and at the same price:
 1. Let both projects deploy their current `master`. Older versions kept their
    data on an Azure Files share, which express cannot mount; the deploy copies
    the last snapshot to Blob Storage by itself.
-2. Open **Actions → Switch to Azure Express → Run workflow**. It takes an hour or
-   two, nearly all of it waiting for Azure, and both sites are offline for 15 to
-   60 minutes of that.
+2. Open **Actions → Switch to Azure Express → Run workflow** and leave the choice
+   as it is. It takes an hour or two, nearly all of it waiting for Azure, and
+   both sites are offline for 15 to 60 minutes of that.
 
-It first asks Azure whether the environment can move. Then it rehearses next to
-it: a throwaway express environment runs copies of both apps, with demo data and
+It first asks Azure whether the environment can move. Then it rehearses: a
+throwaway express environment runs copies of both apps, with demo data and
 made-up secrets, and the run's page shows how long a first visit to each takes.
+A student subscription can have only one environment in each region, so the
+copies run in Canada Central, or in France Central or Norway East if Azure
+refuses them there.
+
 That environment is made a standard one and express again, which is the change
 itself, to see that the copies keep their web addresses. If anything goes wrong,
 the workflow stops there and nothing has happened to the real one.
@@ -237,16 +241,20 @@ asleep, and the run's page shows how long a first visit takes now. A computer th
 opened a site in the hour before may need that long to find it again, because DNS
 answers are kept for an hour.
 
-A student or trial subscription can have only one standard environment, and the
-real one is it, so Azure may refuse to make the copies' environment one as well.
-It is then archived and restored as express instead, which is the way Microsoft
-[documents](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
-for moving one yourself, and the copies still have to keep their web addresses.
-After that the workflow stops, because it could not try to start from a standard
-environment, as the real one does. Microsoft says its own migrations keep every
-web address, and nothing either way about one you start. Running the workflow
-with the rehearsal unticked moves the real one the same way, and the check after
-the switch still applies.
+A student subscription may also be limited to one standard environment in all
+regions together, and the real one is it. The copies' environment can then only
+be archived and restored as express, which is the second half of the change, and
+the switch goes ahead if they kept their web addresses. To look at that first,
+pick **yes, but stop if only part of it can be tried**.
+
+The web addresses should stay the same. Microsoft's FAQ
+[said in May 2026](https://github.com/MicrosoftDocs/azure-docs/blob/373057730e921709db1c345d74af429035f9f87a/articles/container-apps/express-faq.yml#L157-L173)
+that archiving and restoring an environment keeps its domain and changes its IP
+addresses, and that asking for express does both steps by itself. The
+[present one](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
+is shorter: it describes the two steps, and promises unchanged addresses only for
+the migrations Microsoft starts. That is why the workflow tries it on copies and
+checks the real addresses afterwards.
 
 To go back to a standard environment, in Cloud Shell:
 

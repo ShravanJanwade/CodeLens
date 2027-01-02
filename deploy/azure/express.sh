@@ -14,11 +14,11 @@
 #   bash CodeLens/deploy/azure/express.sh
 #
 #   check      both apps are ready and Azure agrees to the change
-#   rehearse   run copies of both apps in a throwaway environment,
-#              time a first visit to them, and try the change on it.
-#              Stop if that is slow, if the copies get new web
-#              addresses, because links to the real apps would break,
-#              or if only part of the change can be tried
+#   rehearse   run copies of both apps in a throwaway environment in
+#              another region, time a first visit to them, and try the
+#              change on it. Stop if that is slow, or if the copies get
+#              new web addresses, because links to the real apps would
+#              break
 #   switch     change the real one, and change it back if that fails or
 #              an app does not answer at its old web address. Both
 #              sites are offline meanwhile; Microsoft says 15 to 30
@@ -35,6 +35,11 @@ set -euo pipefail
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-portfolio}"
 ENVIRONMENT="${ENVIRONMENT:-cae-portfolio}"
 REHEARSAL="${REHEARSAL:-$ENVIRONMENT-rehearsal}"
+# Where to rehearse, in order of preference. A student subscription can have one
+# environment in each region, express or not, and the real one takes its own region's.
+REHEARSAL_REGIONS="${REHEARSAL_REGIONS:-canadacentral francecentral norwayeast}"
+# true: stop when only part of the change could be rehearsed.
+STRICT="${STRICT:-false}"
 # Tags the subscription's policies require, as setup.sh recorded them.
 if [ -z "${AZURE_TAGS:-}" ]; then AZURE_TAGS='{}'; fi
 # How long to wait for Azure to change a mode, and how often to look.
@@ -100,10 +105,12 @@ apps() {
           | ascii_downcase | endswith("/managedenvironments/" + $environment))'
 }
 
-# The apps in an environment as "address name" lines, in $work/sites.
+# The apps in an environment as "address name" lines, in $work/sites. Returns 1 when
+# there are none, so that no check passes because it had nothing to look at.
 sites() {
   apps "$1" | jq -r '.name as $name | .properties.configuration.ingress.fqdn // empty | . + " " + $name' |
     sed 's#^#https://#' > "$work/sites"
+  [ -s "$work/sites" ]
 }
 
 # Why Azure refused the last request, on one line. Its errors are nested, and the
@@ -114,7 +121,7 @@ refusal() {
   text="$(tr -s '\r\n\t ' ' ' < "$work/refusal" | sed 's/\\"/"/g')"
   code="$(grep -o '"code": *"[^"]*"' <<< "$text" | tail -n 1 | cut -d'"' -f4 || true)"
   message="$(grep -o '"message": *"[^"]*"' <<< "$text" | tail -n 1 | cut -d'"' -f4 || true)"
-  if [ -n "$message" ]; then text="${code:+$code: }$message"; fi
+  if [ -n "$message" ]; then text="${code:+$code: }${message%% For more information*}"; fi
   cut -c1-400 <<< "${text//"$SUBSCRIPTION_ID"/<id>}"
 }
 
@@ -162,31 +169,24 @@ change_mode() {
 # Microsoft describes archiving as something for environments that nothing runs in, so
 # a refusal may only mean that an app is awake.
 archive() {
+  local mode state domain
+  read -r mode state domain < <(describe "$1") || true
+  [ "${mode:-}" != "Archived" ] || return 0
   change_mode "$1" Archived && return 0
   info "trying once more in $((SLEEP_SECONDS / 60)) minutes, when its apps have gone to sleep..."
   sleep "$SLEEP_SECONDS"
   change_mode "$1" Archived
 }
 
-# Asking for express directly is what Microsoft says its own migrations do, and that
-# they keep the web addresses. For moving one yourself it documents two steps: archive
-# the environment, then restore it as express.
-# make_express <environment> <direct|archive>
-make_express() {
-  local mode state domain
-  read -r mode state domain < <(describe "$1") || true
-  if [ "$2" = "archive" ] && [ "${mode:-}" != "Archived" ]; then
-    archive "$1" || return 1
-  fi
-  change_mode "$1" Express
-}
-
-# Asking for a standard one directly is not documented. Restoring an archived one is.
-make_standard() {
-  change_mode "$1" WorkloadProfiles && return 0
-  # One environment too many is that both ways.
-  case "$why" in *MaxNumberOf*) return 1 ;; esac
-  archive "$1" && change_mode "$1" WorkloadProfiles
+# Give an environment another mode. In May 2026 Microsoft's FAQ said that asking for one
+# archives the environment and restores it in that mode, and that its domain stays the
+# same; docs/deploy-azure.md links to it. The present FAQ names the two steps, so they are
+# the second try. When Azure refuses the first, nothing has been offline yet.
+# move <environment> <mode>
+move() {
+  change_mode "$1" "$2" && return 0
+  info "trying it in two steps: archive, then restore as $2"
+  archive "$1" && change_mode "$1" "$2"
 }
 
 # ---- steps -------------------------------------------------------------------
@@ -372,12 +372,12 @@ copies_answer() {
   done < "$work/sites"
 }
 
-# Run copies of both apps in an express environment next to the real one, and see
-# how fast they wake. Then make that a standard environment like the real one, and
-# express again: that is the change itself, and the addresses must survive it.
+# Run copies of both apps in a throwaway express environment, and see how fast they wake.
+# Then make that a standard environment like the real one, and express again: that is the
+# change itself, and the addresses must survive it.
 rehearse() {
   step "Rehearse with copies of both apps"
-  local mode state before after region url name limit="" way=direct
+  local mode state before after region url name refusals="" limit=""
   read -r mode state before < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT."
   if [ "$mode" != "WorkloadProfiles" ]; then
     info "$ENVIRONMENT is $mode, so there is nothing to rehearse"
@@ -385,53 +385,67 @@ rehearse() {
   fi
   # A switch is undone when an app does not answer after it. One that does not answer
   # now would only be offline for nothing.
-  sites "$ENVIRONMENT"
+  sites "$ENVIRONMENT" || fail "No app in $ENVIRONMENT has a web address."
   while read -r url name; do
     answers "$url/health" || fail "$name does not answer at $url. Get it to run first, then run this again. Nothing was changed."
     info "$name answers at $url"
   done < "$work/sites"
   cleanup
-  region="$(az rest --method get --url "$(environment_url "$ENVIRONMENT")?$environment_api" |
-    jq -r '.location | ascii_downcase | gsub(" "; "")')"
   copies > "$work/copies.json"
-  info "creating $REHEARSAL in $region, with a copy of both apps (about 3 minutes)..."
-  if ! az deployment group create --resource-group "$RESOURCE_GROUP" --name "$REHEARSAL-$(date +%s)" \
-    --template-file "$here/rehearsal.bicep" --parameters "@$work/copies.json" \
-    --parameters name="$REHEARSAL" location="$region" tags="$AZURE_TAGS" -o none 2> "$work/refusal"; then
-    for name in $(apps "$REHEARSAL" | jq -r .name); do last_lines "$name"; done
-    call_off "Azure could not run copies of both apps in an express environment. $(refusal)"
-  fi
-  read -r mode state before < <(describe "$REHEARSAL")
-  sites "$REHEARSAL"
+  before=""
+  for region in $REHEARSAL_REGIONS; do
+    info "creating $REHEARSAL in $region, with a copy of both apps (about 3 minutes)..."
+    if az deployment group create --resource-group "$RESOURCE_GROUP" --name "$REHEARSAL-$(date +%s)" \
+      --template-file "$here/rehearsal.bicep" --parameters "@$work/copies.json" \
+      --parameters name="$REHEARSAL" location="$region" tags="$AZURE_TAGS" -o none 2> "$work/refusal"; then
+      read -r mode state before < <(describe "$REHEARSAL")
+      break
+    fi
+    why="$(refusal)"
+    info "that did not work: $why"
+    read -r mode state after < <(describe "$REHEARSAL" 2> /dev/null) || state=""
+    # With the environment in place, it is an app that does not start, and it would not
+    # in another region either.
+    if [ "$state" = "Succeeded" ]; then
+      for name in $(apps "$REHEARSAL" | jq -r .name); do last_lines "$name"; done
+      call_off "Azure could not run copies of both apps in an express environment. $why"
+    fi
+    refusals="$refusals In $region: $why"
+    # What a failed attempt left behind would be in the way of the next one.
+    cleanup || info "could not remove what it left behind"
+  done
+  [ -n "$before" ] ||
+    call_off "Azure would not run copies of both apps in another region, so nothing could be rehearsed.$refusals To switch all the same, run this again without a rehearsal."
+  [ "$mode" = "Express" ] || call_off "Azure made the environment for the copies a $mode one, not an express one."
+  sites "$REHEARSAL" || call_off "The copies of both apps got no web addresses."
   copies_answer "The apps do not run on express"
   first_visits "On express, " ||
     call_off "On express, a first visit is not fast enough to be worth the switch."
 
-  # A switch is undone the same way. Here Azure may refuse, because it makes a second
-  # standard environment; undoing the real switch does not.
-  if ! make_standard "$REHEARSAL"; then
+  # A switch is undone the same way. Azure may refuse a second standard environment in any
+  # region; undoing the real switch does not make one. The copies are archived by then, so
+  # the way from there to express can still be tried.
+  if ! move "$REHEARSAL" WorkloadProfiles; then
     case "$why" in
       *MaxNumberOf*) limit="$why" ;;
       *) call_off "Both apps run on express, but an express environment could not be made a standard one, so a switch that goes wrong could not be undone. $why" ;;
     esac
   fi
-  # Without a standard environment to start from, the way in two steps can still be tried.
-  if [ -n "$limit" ] || ! make_express "$REHEARSAL" direct; then
-    info "trying it in two steps: archive, then restore as express"
-    way=archive
-    make_express "$REHEARSAL" archive ||
-      call_off "Both apps run on express, but moving an environment there did not work in the rehearsal. ${limit:+$limit }$why"
-  fi
+  move "$REHEARSAL" Express ||
+    call_off "Both apps run on express, but moving an environment there did not work in the rehearsal. ${limit:+$limit }$why"
   read -r mode state after < <(describe "$REHEARSAL")
   [ "$after" = "$before" ] ||
     call_off "The switch would give both apps new web addresses: in the rehearsal, $before became $after."
   copies_answer "The copies did not survive the change"
-  [ -z "$limit" ] || call_off "The rest is for you to decide. Both apps run on express, and kept their web addresses when their environment was archived and restored as express, which is how Microsoft says to move one. But the real one starts as a standard environment, and this subscription cannot have a second to try that with. $limit If this is enough for you, run it again with the rehearsal turned off, and the real one is moved the same way."
-  # The real switch takes the way that worked here.
-  EXPRESS_WAY="$way"
-  if [ -n "${GITHUB_ENV:-}" ]; then echo "EXPRESS_WAY=$way" >> "$GITHUB_ENV"; fi
+  if [ -n "$limit" ] && [ "$STRICT" = "true" ]; then
+    call_off "The rest is for you to decide. Both apps run on express, and kept their web addresses when their environment was archived and restored as express. Only starting from a standard environment, as the real one does, could not be tried. $limit To go ahead, run this again and let it switch."
+  fi
   cleanup
-  notice "The rehearsal went well: copies of both apps run on express, and kept their web addresses through the change."
+  if [ -n "$limit" ]; then
+    notice "The rehearsal went well, as far as it goes: copies of both apps run on express, and kept their web addresses when their environment was archived and restored as express. Only starting from a standard environment, as the real one does, could not be tried. $limit"
+  else
+    notice "The rehearsal went well: copies of both apps run on express, and kept their web addresses through the change."
+  fi
 }
 
 switch() {
@@ -443,10 +457,9 @@ switch() {
     return 0
   fi
   # The addresses people have links to.
-  sites "$ENVIRONMENT"
+  sites "$ENVIRONMENT" || fail "No app in $ENVIRONMENT has a web address, so nothing could be checked after a switch. Nothing was changed."
   info "both sites are offline from now on, for up to an hour"
-  # Not rehearsed, or not all of it: the way Microsoft documents.
-  make_express "$ENVIRONMENT" "${EXPRESS_WAY:-archive}" || undo "$before" "The switch failed. $why"
+  move "$ENVIRONMENT" Express || undo "$before" "The switch failed. $why"
   read -r mode state after < <(describe "$ENVIRONMENT")
   # Links to the apps matter more than how fast they wake.
   if [ "$before" != "-" ] && [ "$after" != "$before" ]; then
@@ -468,7 +481,7 @@ undo() {
     fail "$2 Nothing was changed: both apps run as before, at $domain."
   fi
   info "$2 Putting $ENVIRONMENT back as a standard environment..."
-  if ! make_standard "$ENVIRONMENT"; then
+  if ! move "$ENVIRONMENT" WorkloadProfiles; then
     fail "$2 Undoing it failed too. $why Run this again: it picks up where the environment is now."
   fi
   read -r mode state domain < <(describe "$ENVIRONMENT")
@@ -484,8 +497,7 @@ undo() {
 verify() {
   step "Check both sites"
   local url name
-  sites "$ENVIRONMENT"
-  [ -s "$work/sites" ] || fail "There are no apps in $ENVIRONMENT."
+  sites "$ENVIRONMENT" || fail "No app in $ENVIRONMENT has a web address."
   while read -r url name; do
     answers "$url/health" ||
       fail "$name does not answer at $url. Its logs: az containerapp logs show -g $RESOURCE_GROUP -n $name --tail 200"
