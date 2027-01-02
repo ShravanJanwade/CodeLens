@@ -21,6 +21,9 @@
 # ============================================================
 set -uo pipefail
 
+# In milliseconds. The app shows at /health how long a start took from here.
+export CONTAINER_STARTED_AT="$((${EPOCHREALTIME/[.,]/} / 1000))"
+
 if [ -z "${PERSIST_URL:-}" ]; then
   exec "$@"
 fi

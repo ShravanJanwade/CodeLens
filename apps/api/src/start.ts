@@ -23,6 +23,7 @@ import type { ServerType } from '@hono/node-server';
 import { migrate } from '@codelens/db/migrations';
 import { seedPipelineDemo } from '@codelens/db/seed-pipeline';
 import { runBenchmark } from './pipeline/benchmark';
+import { startup } from './startup';
 
 let server: ServerType | undefined;
 
@@ -35,13 +36,20 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const)
     setTimeout(() => process.exit(0), 5_000).unref();
   });
 
-const timings: string[] = [];
+// The container's first process restores the database before it starts this one,
+// and says when it began (deploy/azure/persist-sqlite.sh).
+const containerStarted = Number(process.env.CONTAINER_STARTED_AT);
+const began = containerStarted || performance.timeOrigin;
+const steps: Record<string, number> = {};
+if (containerStarted) steps['restore'] = Math.round(performance.timeOrigin - began);
+steps['load'] = Math.round(performance.now());
+
 async function timed<T>(label: string, step: () => Promise<T>): Promise<T> {
   const started = performance.now();
   try {
     return await step();
   } finally {
-    timings.push(`${label} ${Math.round(performance.now() - started)} ms`);
+    steps[label] = Math.round(performance.now() - started);
   }
 }
 
@@ -69,4 +77,10 @@ if (process.env.SEED_DEMO !== 'false') await prepareDemo();
 
 // Loaded last: the server opens the database and starts listening as it loads.
 ({ server } = await timed('server', () => import('./index')));
-console.log(`[startup] ready in ${(performance.now() / 1000).toFixed(2)} s: ${timings.join(', ')}`);
+const ms = Math.round(performance.timeOrigin + performance.now() - began);
+startup.report = { at: new Date(began).toISOString(), ms, steps };
+console.log(
+  `[startup] ready in ${(ms / 1000).toFixed(2)} s: ${Object.entries(steps)
+    .map(([label, took]) => `${label} ${took} ms`)
+    .join(', ')}`,
+);
