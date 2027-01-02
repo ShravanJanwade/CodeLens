@@ -210,7 +210,7 @@ jobs:
           # The new image is pulled for the first time here, so this start takes
           # longer than the ones visitors wait for.
           for _ in $(seq 1 30); do
-            if curl -fsS --max-time 60 "$URL/health" > /dev/null; then
+            if bash deploy/azure/fetch.sh "$URL/health" > /dev/null; then
               echo "Healthy: $URL"
               printf '### Deployed\n%s\n' "$URL" >> "$GITHUB_STEP_SUMMARY"
               exit 0

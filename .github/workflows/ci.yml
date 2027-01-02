@@ -62,13 +62,13 @@ jobs:
             echo "${up/./}0"
           }
           # As much CPU and memory as on Azure. A visitor waits for this start, so
-          # one that has become slow fails here.
+          # one that has become slow fails here. boot <title> [docker options]
           boot() {
             began="$(clock)"
             docker run --detach --name codelens-ci --network host --cpus 0.5 --memory 1g \
               --env APP_ORIGIN=https://codelens.example.com \
               --env JWT_SECRET="$jwt" --env TOKEN_ENCRYPTION_KEY="$key" \
-              --env PERSIST_URL codelens:ci
+              --env PERSIST_URL "${@:2}" codelens:ci
             until curl --silent --fail "$site/health" > /dev/null; do
               if [ $(($(clock) - began)) -gt 15000 ]; then
                 docker logs codelens-ci
@@ -103,6 +103,15 @@ jobs:
           boot 'Start from a snapshot'
           docker logs codelens-ci 2>&1 | grep '\[persist\] restored'
           test "$(account login)" = 200
+          docker rm --force codelens-ci
+          # An express environment on Azure has no IPv6 at all: whoever asks for it by
+          # name, as the last line does to make sure, gets an error.
+          no_ipv6='{"names": ["socket"], "args": [{"index": 0, "value": 10, "op": "SCMP_CMP_EQ"}], "action": "SCMP_ACT_ERRNO", "errnoRet": 97}'
+          echo "{\"defaultAction\": \"SCMP_ACT_ALLOW\", \"syscalls\": [$no_ipv6]}" > "$RUNNER_TEMP/no-ipv6.json"
+          boot 'Start without IPv6' --security-opt "seccomp=$RUNNER_TEMP/no-ipv6.json"
+          docker exec codelens-ci node -e "require('net').createServer()
+            .on('error', (error) => process.exit(error.code === 'EAFNOSUPPORT' ? 0 : 1))
+            .listen(0, '::', () => process.exit(1))"
       - if: always()
         run: docker logs codelens-ci || true
       - if: always()

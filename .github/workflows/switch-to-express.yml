@@ -2,22 +2,22 @@ name: Switch to Azure Express
 
 # Moves the environment CodeLens and FluxDB share to Azure Container Apps
 # express, which wakes a sleeping app in a few seconds instead of about half a
-# minute, for the same price. Run it once, by hand, when both projects have deployed a
-# version that keeps its data in Blob Storage. See docs/deploy-azure.md.
+# minute, for the same price. Merging a change to it starts it, and once the
+# environment is an express one it only times a first visit to each app. See
+# docs/deploy-azure.md.
 
 on:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/switch-to-express.yml
+      - deploy/azure/express.sh
+      - deploy/azure/fetch.sh
   workflow_dispatch:
-    inputs:
-      rehearsal:
-        description: Try it with copies of both apps first
-        type: choice
-        default: yes, then switch if they keep their web addresses
-        options:
-          - yes, then switch if they keep their web addresses
-          - yes, but stop if only part of it can be tried
-          - no, switch right away
 
 permissions:
+  # To start a deploy at the end.
+  actions: write
   contents: read
   id-token: write
 
@@ -29,16 +29,15 @@ concurrency:
 jobs:
   switch:
     name: Switch both apps
+    if: vars.AZURE_CLIENT_ID != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
     env:
       AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-      AZURE_TAGS: ${{ vars.AZURE_TAGS }}
       SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       ENVIRONMENT: ${{ vars.AZURE_CONTAINERAPPS_ENVIRONMENT }}
-      STRICT: ${{ startsWith(inputs.rehearsal, 'yes, but') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -51,17 +50,21 @@ jobs:
       - name: Check that both apps can move
         run: bash deploy/azure/express.sh check
 
-      - name: Rehearse with copies of both apps
-        if: ${{ !startsWith(inputs.rehearsal, 'no') }}
-        run: bash deploy/azure/express.sh rehearse
-
-      # Both sites are offline during this step.
+      # Both sites are offline for part of this step.
       - name: Switch
+        id: switch
         run: bash deploy/azure/express.sh switch
 
-      - name: Check both sites and time a first visit
-        run: bash deploy/azure/express.sh verify
-
-      - name: Remove what a stopped rehearsal left behind
-        if: ${{ always() && !startsWith(inputs.rehearsal, 'no') }}
-        run: bash deploy/azure/express.sh cleanup
+      # An express environment accepts fewer settings, and the deploy leaves those
+      # out. This shows that it does now, not when the next change has to go out. The
+      # deploy of this very change may still be waiting for its turn, and is enough.
+      - name: Deploy once more
+        if: steps.switch.outputs.switched == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          waiting="$(gh run list --workflow deploy-azure.yml --limit 10 --json status \
+            --jq 'map(select(.status != "completed")) | length')" || waiting=0
+          [ "$waiting" != 0 ] || gh workflow run deploy-azure.yml --ref "$GITHUB_REF_NAME" ||
+            echo "::warning::The switch is done, but the deploy to see that it works on express too could not be started. Deploy to Azure can be run by hand."
