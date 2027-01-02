@@ -9,61 +9,67 @@
 # keep their names, settings and web addresses.
 #
 # The "Switch to Azure Express" workflow runs the steps one by one.
-# In Azure Cloud Shell, all of them at once:
+# In Azure Cloud Shell, both at once:
 #
 #   bash CodeLens/deploy/azure/express.sh
 #
-#   check      both apps are ready and Azure agrees to the change
-#   rehearse   run copies of both apps in a throwaway environment in
-#              another region, time a first visit to them, and try the
-#              change on it. Stop if that is slow, or if the copies get
-#              new web addresses, because links to the real apps would
-#              break
-#   switch     change the real one, and change it back if that fails or
-#              an app does not answer at its old web address. Both
-#              sites are offline meanwhile; Microsoft says 15 to 30
-#              minutes for each change
-#   verify     both sites answer, then time a visit after they have
-#              gone back to sleep
-#   cleanup    remove the throwaway environment
+#   check    both apps are ready and Azure agrees to the change
+#   switch   keep a copy of both apps, change the environment, and
+#            see that both answer at the web addresses they had,
+#            also after a sleep. An app that comes back without its
+#            settings is made again from the copy. If one still does
+#            not answer, the environment is put back. Both sites are
+#            offline during a change, which takes 15 to 30 minutes
+#            according to Microsoft
 #
-# Safe to run again: a switch that was interrupted is picked up
-# where it stopped, and one that fails is undone.
+# There is no trial run: a student subscription can have only one
+# environment, of any kind and in any region.
+#
+# Safe to run again: a switch that was cut off goes on from where
+# it stopped, and so does undoing one.
 # ============================================================
 set -euo pipefail
 
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-portfolio}"
 ENVIRONMENT="${ENVIRONMENT:-cae-portfolio}"
-REHEARSAL="${REHEARSAL:-$ENVIRONMENT-rehearsal}"
-# Where to rehearse, in order of preference. A student subscription can have one
-# environment in each region, express or not, and the real one takes its own region's.
-REHEARSAL_REGIONS="${REHEARSAL_REGIONS:-canadacentral francecentral norwayeast}"
-# true: stop when only part of the change could be rehearsed.
-STRICT="${STRICT:-false}"
-# Tags the subscription's policies require, as setup.sh recorded them.
-if [ -z "${AZURE_TAGS:-}" ]; then AZURE_TAGS='{}'; fi
-# How long to wait for Azure to change a mode, and how often to look.
-MODE_TIMEOUT_SECONDS="${MODE_TIMEOUT_SECONDS:-2700}"
+# How often to look while waiting for Azure, and how long to keep trying what should work
+# at once.
 POLL_SECONDS="${POLL_SECONDS:-15}"
-# Express puts an app to sleep five to six minutes after its last request.
+RETRY_SECONDS="${RETRY_SECONDS:-120}"
+# How long a change may take in all, how long before it shows, and how long it may stand
+# still halfway. Microsoft says 15 to 30 minutes for each half.
+CHANGE_SECONDS="${CHANGE_SECONDS:-10800}"
+START_SECONDS="${START_SECONDS:-2700}"
+HALFWAY_SECONDS="${HALFWAY_SECONDS:-1800}"
+# How long before trying again to undo a change, when that did not work.
+PAUSE_SECONDS="${PAUSE_SECONDS:-600}"
+# How long an app may take to answer after a change.
+ANSWER_SECONDS="${ANSWER_SECONDS:-1200}"
+# How long after the last request an app is surely asleep: in an express environment, and
+# in a standard one with the idleShutdownSeconds of main.bicep.
 SLEEP_SECONDS="${SLEEP_SECONDS:-450}"
-# A first visit that takes longer than this is not worth a switch.
-WORTH_SECONDS="${WORTH_SECONDS:-15}"
-# How long an app may need to answer after a change. Microsoft says that one takes
-# 15 to 30 minutes.
-ANSWER_SECONDS="${ANSWER_SECONDS:-1800}"
+IDLE_SECONDS="${IDLE_SECONDS:-1920}"
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 
-# Git Bash on Windows: the Windows Azure CLI ends lines with CRLF.
-case "$(uname -s)" in
-  MINGW* | MSYS* | CYGWIN*) az() { command az "$@" | tr -d '\r'; } ;;
-esac
+# GitHub shows a log only to people who are signed in, and the page of a run to everybody.
+# So what was said, and after how many minutes, ends up there as well. A notice can be
+# 4,096 characters long.
+said=""
+finish() {
+  rm -rf "$work"
+  [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "$said" ] || return 0
+  said="$(tail -c 4000 <<< "${said%$'\n'}")"
+  echo "::notice title=Step by step::${said//$'\n'/%0A}"
+}
+trap finish EXIT
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
-info() { printf '    %s\n' "$*"; }
+info() {
+  printf '    %s\n' "$*"
+  said="$said$((SECONDS / 60)):$(printf '%02d' $((SECONDS % 60))) $*"$'\n'
+}
 # On GitHub, notices and errors are shown on the page of the run.
 notice() { if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::notice::$*"; else info "$*"; fi; }
 fail() {
@@ -71,46 +77,90 @@ fail() {
   exit 1
 }
 
+# Azure answers within seconds. A call that hangs must not hold up the rest.
+azure_cli="$(type -P az)" || fail "The Azure CLI is not installed. Azure Cloud Shell has it."
+az() { timeout 300 "$azure_cli" "$@"; }
+# Git Bash on Windows: the Windows Azure CLI ends lines with CRLF.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) az() { timeout 300 "$azure_cli" "$@" | tr -d '\r'; } ;;
+esac
+
+# Try something until it works. Returns 1 when it has not after so many seconds.
+# within <seconds> <command>
+within() {
+  local limit="$1" started="$SECONDS"
+  shift
+  until "$@"; do
+    [ $((SECONDS - started)) -lt "$limit" ] || return 1
+    sleep "$POLL_SECONDS"
+  done
+}
+
 # ---- Azure -------------------------------------------------------------------
 
 SUBSCRIPTION_ID="${SUBSCRIPTION_ID:-$(az account show --query id -o tsv)}"
 group_url="https://management.azure.com/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App"
+environment_url="$group_url/managedEnvironments/$ENVIRONMENT"
 environment_api="api-version=2026-07-01"
 app_api="api-version=2025-01-01"
 
-# A workflow's sign-in to Azure lasts an hour, and the whole switch can take
-# longer, so every step and every change starts with a new one.
+# A workflow's sign-in to Azure lasts an hour, and the switch can take longer, so every
+# step and every change starts with a new one.
 sign_in_again() {
   [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${AZURE_CLIENT_ID:-}" ] || return 0
-  az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" -o none \
-    --federated-token "$(curl --silent --show-error --fail --retry 5 \
+  local try token
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep "$POLL_SECONDS"
+    if token="$(curl --silent --show-error --fail --max-time 60 --retry 5 \
       --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-      "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)"
-  az account set --subscription "$SUBSCRIPTION_ID"
+      "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -er .value)" &&
+      az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
+        --federated-token "$token" -o none &&
+      az account set --subscription "$SUBSCRIPTION_ID"; then
+      return 0
+    fi
+  done
+  return 1
 }
 
-environment_url() { echo "$group_url/managedEnvironments/$1"; }
-
-# An environment as "mode state domain".
-describe() {
-  az rest --method get --url "$(environment_url "$1")?$environment_api" |
-    jq -r '.properties | "\(.environmentMode // "WorkloadProfiles") \(.provisioningState) \(.defaultDomain // "-")"'
+# What the environment was at the last look: express, workloadprofiles or archived, how the
+# last change to it went, and the end of its apps' web addresses.
+mode="" state="" domain=""
+look() {
+  local seen found
+  seen="$(az rest --method get --url "$environment_url?$environment_api" | jq -r '.properties
+    | "\(.environmentMode // "WorkloadProfiles" | ascii_downcase) \(.provisioningState) \(.defaultDomain // "-")"')" || return 1
+  [ -n "$seen" ] || return 1
+  read -r mode state found <<< "$seen"
+  # An archived one may not say.
+  [ "$found" = "-" ] || domain="$found"
 }
 
-# Every app in an environment, one JSON object a line.
-apps() {
-  az rest --method get --url "$group_url/containerApps?$app_api" |
-    jq -c --arg environment "${1,,}" '.value[]
+# Whether Azure was in the middle of a change then.
+busy() {
+  case "$state" in Succeeded | Failed | Canceled | UpgradeFailed) return 1 ;; esac
+}
+
+# One look that fails does not mean that a change did. The sign-in may have run out.
+look_again() {
+  look 2> /dev/null && return 0
+  sign_in_again || true
+  return 1
+}
+settled() { look_again && ! busy; }
+
+# Nothing else can be asked of Azure while it is busy, not even to undo a change.
+still_busy() {
+  fail "Azure has not finished changing $ENVIRONMENT after $((CHANGE_SECONDS / 60)) minutes, and both sites are offline until it has. Run this again later: it goes on from there."
+}
+
+# The names of all apps in the environment.
+names=""
+read_names() {
+  names="$(az rest --method get --url "$group_url/containerApps?$app_api" |
+    jq -r --arg environment "${ENVIRONMENT,,}" '.value[]
       | select((.properties.environmentId // .properties.managedEnvironmentId // "")
-          | ascii_downcase | endswith("/managedenvironments/" + $environment))'
-}
-
-# The apps in an environment as "address name" lines, in $work/sites. Returns 1 when
-# there are none, so that no check passes because it had nothing to look at.
-sites() {
-  apps "$1" | jq -r '.name as $name | .properties.configuration.ingress.fqdn // empty | . + " " + $name' |
-    sed 's#^#https://#' > "$work/sites"
-  [ -s "$work/sites" ]
+          | ascii_downcase | endswith("/managedenvironments/" + $environment)) | .name')" && [ -n "$names" ]
 }
 
 # Why Azure refused the last request, on one line. Its errors are nested, and the
@@ -125,114 +175,384 @@ refusal() {
   cut -c1-400 <<< "${text//"$SUBSCRIPTION_ID"/<id>}"
 }
 
-# Ask for a mode and wait for it. Returns 1 when Azure refuses or the change fails,
-# and leaves the reason in $why.
+# Send Azure the request for a mode. Returns 1 when it refuses, and leaves the reason in $why.
 why=""
-change_mode() {
-  local name="$1" mode="$2" started="$SECONDS" current="" state="" domain="" url change
-  url="$(environment_url "$name")?$environment_api"
-  sign_in_again
-  info "asking Azure to make $name $mode..."
-  # Azure wants the location in every change, also when it stays the same.
-  if ! change="$(az rest --method get --url "$url" 2> "$work/refusal" |
-    jq -c --arg mode "$mode" '{location, properties: {environmentMode: $mode}}')" ||
-    ! az rest --method patch --url "$url" --body "$change" -o none 2> "$work/refusal"; then
+ask_for() {
+  local want="$1" started="$SECONDS" tries=0 change before=""
+  while :; do
+    # Azure wants the location in every change, also when it stays the same, and the
+    # subscription's policies want the tags. An earlier change may have got there just now.
+    if change="$(az rest --method get --url "$environment_url?$environment_api" 2> "$work/refusal" |
+      jq -c --arg mode "$want" '
+        if .properties.provisioningState == "Succeeded"
+          and (.properties.environmentMode // "" | ascii_downcase) == ($mode | ascii_downcase) then "there"
+        else {location, tags: (.tags // {}), properties: {environmentMode: $mode}} end')" &&
+      { [ "$change" = '"there"' ] ||
+        az rest --method patch --url "$environment_url?$environment_api" --body "$change" -o none 2> "$work/refusal"; }; then
+      return 0
+    fi
     why="Azure refused: $(refusal)"
-    info "$why"
-    return 1
-  fi
-  while [ $((SECONDS - started)) -lt "$MODE_TIMEOUT_SECONDS" ]; do
+    [ "$why" = "$before" ] || info "$why"
+    before="$why"
+    case "$why" in
+      # Asking again does not raise a limit.
+      *MaxNumberOf*) return 1 ;;
+      # It is busy with something else, or with this very change.
+      *InProgress* | *"in progress"*) [ $((SECONDS - started)) -lt "$START_SECONDS" ] || return 1 ;;
+      *)
+        tries=$((tries + 1))
+        [ "$tries" -lt 3 ] || return 1
+        ;;
+    esac
     sleep "$POLL_SECONDS"
-    # One look that fails does not mean the change did.
-    read -r current state domain < <(describe "$name" 2> /dev/null || echo "- unknown -") || true
+    # The request may have arrived, and only the answer to it got lost.
+    if look_again; then
+      [ "$mode" != "${want,,}" ] || return 0
+      case "$why" in
+        *InProgress* | *"in progress"*) ;;
+        *) ! busy || return 0 ;;
+      esac
+    fi
+  done
+}
+
+# Ask for a mode and wait for it. Returns 1 when Azure refuses or the change fails, and
+# leaves the reason in $why.
+change_mode() {
+  local want="$1" from="" was="" now="" same=0 since started waited limit
+  sign_in_again || true
+  if look_again; then
+    from="$mode" was="$state"
+    if [ "$mode" = "${want,,}" ] && [ "$state" = "Succeeded" ]; then return 0; fi
+  fi
+  info "asking Azure to make $ENVIRONMENT $want..."
+  ask_for "$want" || return 1
+  started="$SECONDS" since="$SECONDS"
+  while :; do
+    sleep "$POLL_SECONDS"
+    waited=$((SECONDS - started))
+    [ "$waited" -lt "$CHANGE_SECONDS" ] || still_busy
+    look_again || continue
+    same=$((same + 1))
+    if [ "$mode $state" != "$now" ]; then
+      now="$mode $state" since="$SECONDS" same=0
+      info "$ENVIRONMENT is $mode ($state) after $waited seconds"
+    fi
     case "$state" in
       Succeeded)
-        if [ "$current" = "$mode" ]; then
-          info "$name is $mode, at $domain, after $((SECONDS - started)) seconds"
-          return 0
+        [ "$mode" != "${want,,}" ] || return 0
+        # It may take a while to show that the change has begun. One that stops halfway has
+        # ended there, and the rest has to be asked for.
+        limit="$START_SECONDS"
+        [ "$mode" = "$from" ] || limit="$HALFWAY_SECONDS"
+        if [ $((SECONDS - since)) -ge "$limit" ]; then
+          why="Azure accepted the change to $want, but $ENVIRONMENT was still $mode after $((limit / 60)) minutes."
+          info "$why"
+          return 1
         fi
         ;;
       Failed | Canceled | UpgradeFailed)
-        az rest --method get --url "$url" 2> /dev/null | jq -r '.properties.deploymentErrors // empty' > "$work/refusal" || true
-        why="Azure reports the change as $state."
-        if [ -s "$work/refusal" ]; then why="$why $(refusal)"; fi
-        info "$why"
-        return 1
+        # Right after the request, this may still be how the change before it ended.
+        if [ "$state" != "$was" ] || [ "$same" -ge 8 ]; then
+          az rest --method get --url "$environment_url?$environment_api" 2> /dev/null |
+            jq -r '.properties.deploymentErrors // empty' > "$work/refusal" || true
+          why="Azure reports the change as $state."
+          if [ -s "$work/refusal" ]; then why="$why $(refusal)"; fi
+          info "$why"
+          return 1
+        fi
         ;;
     esac
   done
-  why="$name was still $current ($state) after $((MODE_TIMEOUT_SECONDS / 60)) minutes."
+}
+
+# Archive the environment on its way to another mode. Microsoft describes archiving as
+# something for environments that nothing runs in, so a refusal may only mean that an app
+# is awake.
+# archive <mode>
+archive() {
+  local asleep="$IDLE_SECONDS"
+  if look_again && ! busy; then
+    # An earlier change may have got here, or all the way, in the meantime.
+    [ "$mode" != "archived" ] || return 0
+    [ "$mode $state" != "${1,,} Succeeded" ] || return 0
+  fi
+  if [ "$mode" = "express" ]; then asleep="$SLEEP_SECONDS"; fi
+  change_mode Archived && return 0
+  info "trying once more in $((asleep / 60)) minutes, when its apps have fallen asleep..."
+  sleep "$asleep"
+  change_mode Archived
+}
+
+# Give the environment another mode. In May 2026 Microsoft's FAQ said that asking for one
+# archives the environment and restores it in that mode, and that its domain stays the
+# same; docs/deploy-azure.md links to it. The present FAQ names the two steps, so they are
+# the second try. When Azure refuses the first, nothing has been offline yet.
+move() {
+  change_mode "$1" && return 0
+  # A limit could also keep an archived environment from being restored.
+  case "$why" in *MaxNumberOf*) return 1 ;; esac
+  info "trying it in two steps: archive, then restore as $1"
+  archive "$1" && change_mode "$1"
+}
+
+# ---- both sites --------------------------------------------------------------
+
+# curl, without the old answers that DNS keeps for an hour.
+# fetch <url> [curl options]
+fetch() { bash "$here/fetch.sh" "$@"; }
+
+# Where an app is.
+site() { echo "https://$1.$domain"; }
+
+answers() { fetch "$(site "$1")/health" --output /dev/null; }
+
+# Seconds until an app's front page starts to arrive, or nothing when it does not.
+visit() {
+  local seconds
+  seconds="$(fetch "$(site "$1")/" --output /dev/null --write-out '%{time_starttransfer}')" &&
+    printf '%.1f' "$seconds"
+}
+
+# How much of a first visit was the app's own start. Only CodeLens says.
+own_start() {
+  fetch "$(site "$1")/health" | jq -r '.startup.ms // empty | (. / 100 | round) / 10' 2> /dev/null || true
+}
+
+# What an app printed last. Email addresses are left out, for the same reason as above.
+last_lines() {
+  az containerapp logs show --resource-group "$RESOURCE_GROUP" --name "$1" --tail 40 --format text 2> /dev/null |
+    sed -E 's/[^[:space:]"=]+@[^[:space:]"]+/<email>/g' > "$work/lines" || true
+  if [ -s "$work/lines" ]; then
+    cat "$work/lines"
+    notice "The last lines of $1: $(tail -n 4 "$work/lines" | tr -s '\r\n' ' ' | cut -c1-500)"
+  fi
+}
+
+# Let both apps fall asleep, and say how long a first visit to each then takes. Returns 1
+# when one does not wake up, and leaves the reason in $why.
+wake_up() {
+  local name seconds own
+  info "waiting $((SLEEP_SECONDS / 60)) minutes for both to fall asleep..."
+  sleep "$SLEEP_SECONDS"
+  for name in $names; do
+    seconds="$(visit "$name" || true)"
+    case "$seconds" in
+      "")
+        notice "$name did not answer within a minute of waking"
+        if ! within "$ANSWER_SECONDS" answers "$name"; then
+          last_lines "$name"
+          why="$name did not wake up again at $(site "$name")."
+          return 1
+        fi
+        ;;
+      0.*) notice "$name answered in $seconds seconds, so it was not asleep; somebody may have visited" ;;
+      *)
+        own="$(own_start "$name")"
+        notice "$name woke up and answered a first visit in $seconds seconds${own:+, $own of them its own start}"
+        ;;
+    esac
+  done
+}
+
+# ---- a copy of both apps -----------------------------------------------------
+# Azure keeps an app's settings while its environment changes, but somebody's came back as
+# an empty shell, and some of our secrets exist nowhere else: the key that stored GitHub
+# tokens are encrypted with, for one. So a copy waits in the projects' storage account until
+# the switch is over. One that is still there says that a switch did not get to its end.
+
+vault="before-express"
+
+# Sign in to the storage account, and have a place for the copy there.
+open_storage() {
+  AZURE_STORAGE_ACCOUNT="$(az storage account list --resource-group "$RESOURCE_GROUP" \
+    --query "[?tags.portfolio=='shared'] | [0].name" -o tsv)" && [ -n "$AZURE_STORAGE_ACCOUNT" ] || return 1
+  AZURE_STORAGE_KEY="$(az storage account keys list --resource-group "$RESOURCE_GROUP" \
+    --account-name "$AZURE_STORAGE_ACCOUNT" --query '[0].value' -o tsv)" && [ -n "$AZURE_STORAGE_KEY" ] || return 1
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::$AZURE_STORAGE_KEY"; fi
+  export AZURE_STORAGE_ACCOUNT AZURE_STORAGE_KEY AZURE_CORE_ONLY_SHOW_ERRORS=true
+  az storage container create --name "$vault" -o none
+}
+
+# No secret may show in a log.
+hide_secrets() {
+  [ -n "${GITHUB_ACTIONS:-}" ] || return 0
+  jq -r '.apps[].properties.configuration.secrets[].value // "" | split("\n")[] | select(. != "") | "::add-mask::" + .' "$work/copy.json"
+}
+
+store_copy() {
+  az storage blob upload --container-name "$vault" --name apps.json --file "$work/copy.json" \
+    --overwrite --no-progress -o none
+}
+
+# An app as Azure needs it to make it again: the settings that each project's main.bicep
+# gives it, and the secrets with their values, which are in $work/secrets.
+definition() {
+  jq -c --slurpfile secrets "$work/secrets" '{
+      name, location, tags,
+      properties: (.properties | {
+        environmentId, workloadProfileName,
+        configuration: (.configuration | {
+          activeRevisionsMode, maxInactiveRevisions,
+          ingress: (.ingress | {external, targetPort, transport, allowInsecure}),
+          secrets: [$secrets[0].value[] | {name, value}]
+        }),
+        template: (.template | {
+          containers: [.containers[] | {name, image, command, args, env, probes, resources: (.resources | {cpu, memory})}],
+          scale
+        })
+      })
+    } | walk(if type == "object" then with_entries(select(.value != null)) else . end)'
+}
+
+# Copy both apps to $work/copy.json and to storage. Returns 1 when anything is missing.
+keep_copy() {
+  local name
+  : > "$work/definitions"
+  for name in $names; do
+    az rest --method post --url "$group_url/containerApps/$name/listSecrets?$app_api" > "$work/secrets" || return 1
+    az rest --method get --url "$group_url/containerApps/$name?$app_api" | definition >> "$work/definitions" || return 1
+  done
+  jq -s --arg domain "$domain" '{domain: $domain, apps: .}' "$work/definitions" > "$work/copy.json" || return 1
+  hide_secrets
+  jq -e '(.apps | length > 0) and all(.apps[].properties;
+      .template.containers[0].image and .configuration.ingress.targetPort
+      and ([.template.containers[].env[]?.secretRef // empty]
+           - [.configuration.secrets[] | select(.value) | .name]) == [])' "$work/copy.json" > /dev/null || return 1
+  store_copy
+}
+
+# Get the copy that an earlier switch left. Sets $found to whether there is one.
+found=""
+find_copy() {
+  found="$(az storage blob exists --container-name "$vault" --name apps.json --query exists -o tsv)" || return 1
+  [ "$found" = "true" ] || return 0
+  az storage blob download --container-name "$vault" --name apps.json --file "$work/copy.json" --no-progress -o none || return 1
+  names="$(jq -r '.apps[].name' "$work/copy.json")" && [ -n "$names" ]
+}
+
+# The switch is over, one way or the other, and the copy holds secrets.
+drop_copy() {
+  within "$RETRY_SECONDS" az storage blob delete --container-name "$vault" --name apps.json -o none ||
+    notice "The copy of both apps, which holds their secrets, could not be removed. It is apps.json in the $vault container of the storage account."
+}
+
+# Whether Azure has an app with everything that is in the copy: its image, whatever the
+# version, its way in from the web, its settings and its secrets. Without the secret it
+# reads its data with, an app would start empty and answer all the same.
+complete() {
+  az rest --method post --url "$group_url/containerApps/$1/listSecrets?$app_api" > "$work/secrets" 2> /dev/null || return 1
+  az rest --method get --url "$group_url/containerApps/$1?$app_api" 2> /dev/null |
+    jq -e --arg name "$1" --slurpfile copy "$work/copy.json" --slurpfile secrets "$work/secrets" '
+      def names: [.[]?.name];
+      ($copy[0].apps[] | select(.name == $name) | .properties) as $was | .properties
+      | ((.template.containers[0].image // "") | startswith($was.template.containers[0].image | sub(":[^:/]*$"; ":")))
+        and .configuration.ingress != null
+        and ($was.template.containers[0].env | names) - (.template.containers[0].env | names) == []
+        and ($was.configuration.secrets | names) - ([$secrets[0].value[]? | select((.value // "") != "")] | names) == []' > /dev/null
+}
+
+send_app() {
+  az rest --method put --url "$group_url/containerApps/$1?$app_api" --body "@$work/app.json" -o none 2> "$work/refusal" && return 0
+  why="Azure would not make $1 again: $(refusal)"
+  return 1
+}
+
+# Make an app again from the copy, for the mode the environment has now. Given a time as
+# well, Azure starts a new version of it even when nothing else is different.
+# put_back <name> [time]
+put_back() {
+  jq --arg name "$1" --arg mode "$mode" --arg time "${2:-}" '
+    .apps[] | select(.name == $name) | del(.name)
+    | if $mode == "express"
+      then del(.properties.workloadProfileName, .properties.configuration.maxInactiveRevisions,
+               .properties.template.scale.cooldownPeriod, .properties.template.scale.pollingInterval)
+      else . end
+    | if $time == "" then . else .properties.template.containers[0].env += [{name: "MADE_AGAIN_AT", value: $time}] end
+  ' "$work/copy.json" > "$work/app.json" || return 1
+  # Azure may still be busy with it.
+  within "$RETRY_SECONDS" send_app "$1" && return 0
   info "$why"
   return 1
 }
 
-# Microsoft describes archiving as something for environments that nothing runs in, so
-# a refusal may only mean that an app is awake.
-archive() {
-  local mode state domain
-  read -r mode state domain < <(describe "$1") || true
-  [ "${mode:-}" != "Archived" ] || return 0
-  change_mode "$1" Archived && return 0
-  info "trying once more in $((SLEEP_SECONDS / 60)) minutes, when its apps have gone to sleep..."
-  sleep "$SLEEP_SECONDS"
-  change_mode "$1" Archived
-}
-
-# Give an environment another mode. In May 2026 Microsoft's FAQ said that asking for one
-# archives the environment and restores it in that mode, and that its domain stays the
-# same; docs/deploy-azure.md links to it. The present FAQ names the two steps, so they are
-# the second try. When Azure refuses the first, nothing has been offline yet.
-# move <environment> <mode>
-move() {
-  change_mode "$1" "$2" && return 0
-  info "trying it in two steps: archive, then restore as $2"
-  archive "$1" && change_mode "$1" "$2"
+# See to it that an app has its settings, and answers. Returns 1 when it does not, and
+# leaves the reason in $why.
+bring_back() {
+  sign_in_again || true
+  # The settings may still be on their way when the environment is ready.
+  if ! within "$RETRY_SECONDS" complete "$1"; then
+    info "$1 came back without all of its settings; making it again from the copy"
+    put_back "$1" || return 1
+    if ! within "$RETRY_SECONDS" complete "$1"; then
+      why="Azure did not keep all settings of $1."
+      return 1
+    fi
+  fi
+  if ! within "$ANSWER_SECONDS" answers "$1"; then
+    last_lines "$1"
+    info "$1 does not answer; making it again from the copy"
+    put_back "$1" "$(date +%s)" || return 1
+    if ! within "$ANSWER_SECONDS" answers "$1"; then
+      last_lines "$1"
+      why="$1 did not answer at $(site "$1")."
+      return 1
+    fi
+  fi
+  info "$1 answers at $(site "$1")"
 }
 
 # ---- steps -------------------------------------------------------------------
 
-# Azure's verdict on the change. Prints its reasons when it says no.
+# Azure's verdict on the change, in $work/verdict.
+ask_verdict() {
+  az rest --method post --url "$environment_url/checkMigrationEligibility?$environment_api" \
+    --body '{"targetMode":"Express"}' > "$work/verdict" &&
+    jq -e 'has("isEligible")' "$work/verdict" > /dev/null
+}
 eligible() {
-  az rest --method post --url "$(environment_url "$ENVIRONMENT")/checkMigrationEligibility?$environment_api" \
-    --body '{"targetMode":"Express"}' > "$work/verdict"
+  within "$RETRY_SECONDS" ask_verdict || fail "Azure did not say whether $ENVIRONMENT can move. Run this again. Nothing was changed."
   [ "$(jq -r .isEligible "$work/verdict")" = "true" ]
+}
+
+# What is in the way of moving an app, in $blockers.
+blockers=""
+read_blockers() {
+  local revision
+  revision="$(az rest --method get --url "$group_url/containerApps/$1?$app_api" | jq -r '.properties.latestReadyRevisionName // empty')" || return 1
+  if [ -z "$revision" ]; then
+    blockers="has no working version"
+    return 0
+  fi
+  blockers="$(az rest --method get --url "$group_url/containerApps/$1/revisions/$revision?$app_api" | jq -r '
+    .properties.template
+    | [(.volumes[]? | select(.storageType == "AzureFile") | "keeps its data on a file share, which express does not support"),
+       (.scale.rules[]? | select(.custom) | "has the \(.name) scale rule, which express does not support")]
+    | unique | join(" and ")')"
 }
 
 check() {
   step "Check that both apps can move"
-  local mode state domain app name revision blockers link
-  read -r mode state domain < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT in $RESOURCE_GROUP."
-  info "$ENVIRONMENT is $mode ($state), at $domain"
-  case "$mode" in
-    Express)
-      notice "$ENVIRONMENT is an express environment already."
-      return 0
-      ;;
-    Archived)
-      info "it is halfway: a switch was interrupted"
-      return 0
-      ;;
-  esac
-  apps "$ENVIRONMENT" > "$work/apps"
-  [ -s "$work/apps" ] || fail "There are no apps in $ENVIRONMENT. Deploy them first."
-  while read -r app; do
-    name="$(jq -r .name <<< "$app")"
-    revision="$(jq -r '.properties.latestReadyRevisionName // empty' <<< "$app")"
-    [ -n "$revision" ] || fail "$name has no working version. Deploy it first."
-    blockers="$(az rest --method get --url "$group_url/containerApps/$name/revisions/$revision?$app_api" | jq -r '
-      .properties.template
-      | [(.volumes[]? | select(.storageType == "AzureFile") | "keeps its data on a file share"),
-         (.scale.rules[]? | select(.custom) | "has the \(.name) scale rule")]
-      | unique | join(" and ")')"
-    [ -z "$blockers" ] || fail "$name $blockers, which express does not support. Deploy the current master of its repository, then run this again. Nothing was changed."
+  local name link
+  within "$RETRY_SECONDS" look || fail "Could not read environment $ENVIRONMENT in $RESOURCE_GROUP."
+  info "$ENVIRONMENT is $mode ($state)${domain:+, at $domain}"
+  if [ "$mode" = "express" ]; then return 0; fi
+  if [ "$mode" = "archived" ] || busy; then
+    info "it is halfway: a switch was cut off"
+    return 0
+  fi
+  within "$RETRY_SECONDS" read_names || fail "Found no apps in $ENVIRONMENT. Deploy them first."
+  for name in $names; do
+    within "$RETRY_SECONDS" read_blockers "$name" || fail "Could not read $name. Run this again. Nothing was changed."
+    [ -z "$blockers" ] || fail "$name $blockers. Deploy the current master of its repository, then run this again. Nothing was changed."
     info "$name is ready"
-  done < "$work/apps"
+  done
 
   if ! eligible; then
     # The environment still has links to the file shares the apps used to mount.
     # The shares themselves, and what is on them, are left alone.
-    for link in $(az rest --method get --url "$(environment_url "$ENVIRONMENT")/storages?$environment_api" | jq -r '.value[]?.name'); do
-      if az rest --method delete --url "$(environment_url "$ENVIRONMENT")/storages/$link?$environment_api" -o none; then
+    for link in $(az rest --method get --url "$environment_url/storages?$environment_api" | jq -r '.value[]?.name'); do
+      if az rest --method delete --url "$environment_url/storages/$link?$environment_api" -o none; then
         info "unlinked the file share $link, which nothing uses any more"
       fi
     done
@@ -245,275 +565,115 @@ check() {
   info "Azure agrees to the change"
 }
 
-cleanup() {
-  local name
-  for name in $(apps "$REHEARSAL" | jq -r .name); do
-    info "removing $name..."
-    az resource delete --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.App/containerApps --name "$name" -o none
-  done
-  if describe "$REHEARSAL" > /dev/null 2>&1; then
-    info "removing $REHEARSAL..."
-    az resource delete --resource-group "$RESOURCE_GROUP" --resource-type Microsoft.App/managedEnvironments --name "$REHEARSAL" -o none
-  fi
-}
-
-# Stop the rehearsal: the real environment is as it was.
-call_off() {
-  cleanup || info "could not remove $REHEARSAL; the cleanup step tries again"
-  fail "$* $ENVIRONMENT was not touched, and both apps run as before."
-}
-
-# The IP address of a site right now. DNS answers are kept for an hour, and a changed
-# environment may have another address, so this asks Azure's own name servers. Prints
-# nothing when that does not work.
-address() {
-  local server answer
-  server="$(dig -4 +short NS "${1#*.*.}" 2> /dev/null | tail -n 1)" || return 0
-  answer="$(dig -4 +short A "$1" "@$server" 2> /dev/null | tail -n 1)" || return 0
-  # The name may stand for another one, which nobody has asked for before.
-  if [[ "$answer" == *. ]]; then answer="$(dig -4 +short A "$answer" 2> /dev/null | tail -n 1)" || return 0; fi
-  if [[ "$answer" =~ ^[0-9.]+$ ]]; then echo "$answer"; fi
-}
-
-# fetch <url> [curl options]
-fetch() {
-  local url="$1" host ip
-  shift
-  host="$(cut -d/ -f3 <<< "$url")"
-  ip="$(address "$host")"
-  curl --silent --show-error --fail ${ip:+--resolve "$host:443:$ip"} "$@" "$url"
-}
-
-# Wait for a page to answer.
-answers() {
-  local started="$SECONDS"
-  until fetch "$1" --max-time 60 --output /dev/null; do
-    [ $((SECONDS - started)) -lt "$ANSWER_SECONDS" ] || return 1
-    sleep "$POLL_SECONDS"
-  done
-}
-
-# Seconds until a page starts to arrive, or nothing when it does not.
-visit() {
-  local seconds
-  seconds="$(fetch "$1" --max-time 60 --output /dev/null --write-out '%{time_starttransfer}')" &&
-    printf '%.1f' "$seconds"
-}
-
-# How much of a first visit was the app's own start. Only CodeLens says.
-own_start() {
-  fetch "$1/health" --max-time 10 | jq -r '.startup.ms // empty | (. / 100 | round) / 10' 2> /dev/null || true
-}
-
-# Let the apps in $work/sites go to sleep, and say how long a first visit to each then
-# takes. Returns 1 when that is too long to be worth a switch.
-# first_visits [words to start each notice with]
-first_visits() {
-  local url name seconds own slow=0
-  info "waiting $((SLEEP_SECONDS / 60)) minutes for both to go to sleep..."
-  sleep "$SLEEP_SECONDS"
-  while read -r url name; do
-    seconds="$(visit "$url/" || true)"
-    case "$seconds" in
-      "")
-        notice "${1:-}$name did not answer within a minute of waking"
-        slow=1
-        ;;
-      0.*) notice "${1:-}$name answered in $seconds seconds, so it was not asleep; somebody may have visited" ;;
-      *)
-        own="$(own_start "$url")"
-        notice "${1:-}$name woke up and answered a first visit in $seconds seconds${own:+, $own of them its own start}"
-        if [ "${seconds%.*}" -ge "$WORTH_SECONDS" ]; then slow=1; fi
-        ;;
-    esac
-  done < "$work/sites"
-  return "$slow"
-}
-
-# What rehearsal.bicep needs to copy both apps: the same images, sizes and settings,
-# but made-up secrets, and not the addresses of the real data. The copies start with
-# demo data, and keep nothing.
-copies() {
-  apps "$ENVIRONMENT" | jq -s --arg secret "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" '{
-    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-    contentVersion: "1.0.0.0",
-    parameters: {apps: {value: map(
-      {name, port: .properties.configuration.ingress.targetPort}
-      + (.properties.template.containers[0] | {
-          image,
-          cpu: (.resources.cpu | tostring),
-          memory: .resources.memory,
-          probes: (.probes // []),
-          env: [.env[]?
-            | select((.secretRef and (.name | endswith("_URL"))) | not)
-            | {name, value: (if .secretRef then $secret else .value // "" end)}]
-        })
-    )}}
-  }'
-}
-
-# What an app printed last, before it is removed.
-last_lines() {
-  az containerapp logs show --resource-group "$RESOURCE_GROUP" --name "$1" --tail 40 --format text \
-    > "$work/lines" 2> /dev/null || true
-  cat "$work/lines"
-  notice "The last lines of $1: $(tail -n 4 "$work/lines" | tr -s '\r\n' ' ' | cut -c1-500)"
-}
-
-# Check that every copy answers, or stop. copies_answer <what it means when one does not>
-copies_answer() {
-  local url name
-  while read -r url name; do
-    if ! answers "$url/health"; then
-      last_lines "$name"
-      call_off "$1: $name never answered at $url."
-    fi
-    info "$name answers at $url"
-  done < "$work/sites"
-}
-
-# Run copies of both apps in a throwaway express environment, and see how fast they wake.
-# Then make that a standard environment like the real one, and express again: that is the
-# change itself, and the addresses must survive it.
-rehearse() {
-  step "Rehearse with copies of both apps"
-  local mode state before after region url name refusals="" limit=""
-  read -r mode state before < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT."
-  if [ "$mode" != "WorkloadProfiles" ]; then
-    info "$ENVIRONMENT is $mode, so there is nothing to rehearse"
-    return 0
-  fi
-  # A switch is undone when an app does not answer after it. One that does not answer
-  # now would only be offline for nothing.
-  sites "$ENVIRONMENT" || fail "No app in $ENVIRONMENT has a web address."
-  while read -r url name; do
-    answers "$url/health" || fail "$name does not answer at $url. Get it to run first, then run this again. Nothing was changed."
-    info "$name answers at $url"
-  done < "$work/sites"
-  cleanup
-  copies > "$work/copies.json"
-  before=""
-  for region in $REHEARSAL_REGIONS; do
-    info "creating $REHEARSAL in $region, with a copy of both apps (about 3 minutes)..."
-    if az deployment group create --resource-group "$RESOURCE_GROUP" --name "$REHEARSAL-$(date +%s)" \
-      --template-file "$here/rehearsal.bicep" --parameters "@$work/copies.json" \
-      --parameters name="$REHEARSAL" location="$region" tags="$AZURE_TAGS" -o none 2> "$work/refusal"; then
-      read -r mode state before < <(describe "$REHEARSAL")
-      break
-    fi
-    why="$(refusal)"
-    info "that did not work: $why"
-    read -r mode state after < <(describe "$REHEARSAL" 2> /dev/null) || state=""
-    # With the environment in place, it is an app that does not start, and it would not
-    # in another region either.
-    if [ "$state" = "Succeeded" ]; then
-      for name in $(apps "$REHEARSAL" | jq -r .name); do last_lines "$name"; done
-      call_off "Azure could not run copies of both apps in an express environment. $why"
-    fi
-    refusals="$refusals In $region: $why"
-    # What a failed attempt left behind would be in the way of the next one.
-    cleanup || info "could not remove what it left behind"
-  done
-  [ -n "$before" ] ||
-    call_off "Azure would not run copies of both apps in another region, so nothing could be rehearsed.$refusals To switch all the same, run this again without a rehearsal."
-  [ "$mode" = "Express" ] || call_off "Azure made the environment for the copies a $mode one, not an express one."
-  sites "$REHEARSAL" || call_off "The copies of both apps got no web addresses."
-  copies_answer "The apps do not run on express"
-  first_visits "On express, " ||
-    call_off "On express, a first visit is not fast enough to be worth the switch."
-
-  # A switch is undone the same way. Azure may refuse a second standard environment in any
-  # region; undoing the real switch does not make one. The copies are archived by then, so
-  # the way from there to express can still be tried.
-  if ! move "$REHEARSAL" WorkloadProfiles; then
-    case "$why" in
-      *MaxNumberOf*) limit="$why" ;;
-      *) call_off "Both apps run on express, but an express environment could not be made a standard one, so a switch that goes wrong could not be undone. $why" ;;
-    esac
-  fi
-  move "$REHEARSAL" Express ||
-    call_off "Both apps run on express, but moving an environment there did not work in the rehearsal. ${limit:+$limit }$why"
-  read -r mode state after < <(describe "$REHEARSAL")
-  [ "$after" = "$before" ] ||
-    call_off "The switch would give both apps new web addresses: in the rehearsal, $before became $after."
-  copies_answer "The copies did not survive the change"
-  if [ -n "$limit" ] && [ "$STRICT" = "true" ]; then
-    call_off "The rest is for you to decide. Both apps run on express, and kept their web addresses when their environment was archived and restored as express. Only starting from a standard environment, as the real one does, could not be tried. $limit To go ahead, run this again and let it switch."
-  fi
-  cleanup
-  if [ -n "$limit" ]; then
-    notice "The rehearsal went well, as far as it goes: copies of both apps run on express, and kept their web addresses when their environment was archived and restored as express. Only starting from a standard environment, as the real one does, could not be tried. $limit"
-  else
-    notice "The rehearsal went well: copies of both apps run on express, and kept their web addresses through the change."
-  fi
-}
-
 switch() {
   step "Switch $ENVIRONMENT to express"
-  local mode state before after url name
-  read -r mode state before < <(describe "$ENVIRONMENT") || fail "Could not read environment $ENVIRONMENT."
-  if [ "$mode" = "Express" ] && [ "$state" = "Succeeded" ]; then
-    info "it is one already"
-    return 0
+  local before name
+  within "$RETRY_SECONDS" look || fail "Could not read environment $ENVIRONMENT in $RESOURCE_GROUP."
+  if busy; then
+    info "Azure is still changing it; waiting..."
+    within "$CHANGE_SECONDS" settled || still_busy
   fi
-  # The addresses people have links to.
-  sites "$ENVIRONMENT" || fail "No app in $ENVIRONMENT has a web address, so nothing could be checked after a switch. Nothing was changed."
-  info "both sites are offline from now on, for up to an hour"
-  move "$ENVIRONMENT" Express || undo "$before" "The switch failed. $why"
-  read -r mode state after < <(describe "$ENVIRONMENT")
+  within "$RETRY_SECONDS" open_storage ||
+    fail "Could not open the storage account of both projects, where a copy of them has to be kept. Nothing was changed."
+  within "$RETRY_SECONDS" find_copy ||
+    fail "Could not see whether an earlier switch left a copy of both apps. Run this again. Nothing was changed."
+
+  if [ "$found" = "true" ]; then
+    hide_secrets
+    before="$(jq -r .domain "$work/copy.json")"
+    [ -n "$domain" ] || domain="$before"
+    why="$(jq -r '.undoing // empty' "$work/copy.json")"
+    if [ -n "$why" ]; then undo "$before" "$why"; fi
+    info "an earlier switch was cut off; going on from there"
+  else
+    within "$RETRY_SECONDS" read_names || fail "Found no apps in $ENVIRONMENT. Deploy them first."
+    case "$mode" in
+      express)
+        info "it is one already"
+        wake_up || fail "$why"
+        return 0
+        ;;
+      workloadprofiles) ;;
+      *) fail "$ENVIRONMENT is $mode, and there is no copy of its apps to go by. Make it a standard one first, which docs/deploy-azure.md describes." ;;
+    esac
+  fi
+
+  if [ "$mode" = "workloadprofiles" ]; then
+    for name in $names; do
+      # A switch is undone when an app does not answer after it. One that does not answer
+      # now would only be offline for nothing.
+      if [ "$found" = "true" ]; then
+        bring_back "$name" || fail "$why Get it to run first, then run this again. Nothing was changed."
+      else
+        within "$ANSWER_SECONDS" answers "$name" ||
+          fail "$name does not answer at $(site "$name"). Get it to run first, then run this again. Nothing was changed."
+        info "$name answers at $(site "$name")"
+      fi
+    done
+    within "$RETRY_SECONDS" keep_copy || fail "Could not keep a copy of both apps, with their secrets. Nothing was changed."
+    info "kept a copy of both apps, with their secrets, in the storage account"
+    # The addresses people have links to.
+    before="$domain"
+  fi
+
+  if [ "$mode" != "express" ] || [ "$state" != "Succeeded" ]; then
+    info "both sites are offline from now on, for up to an hour"
+    move Express || undo "$before" "The switch failed. $why"
+  fi
   # Links to the apps matter more than how fast they wake.
-  if [ "$before" != "-" ] && [ "$after" != "$before" ]; then
-    undo "$before" "The switch gave both apps new web addresses, ending in $after."
+  if [ "$domain" != "$before" ]; then
+    undo "$before" "The switch gave both apps new web addresses, ending in $domain."
   fi
-  while read -r url name; do
-    answers "$url/health" || undo "$before" "After the switch, $name did not answer at $url."
-    info "$name answers at $url"
-  done < "$work/sites"
+  for name in $names; do
+    bring_back "$name" || undo "$before" "The environment became an express one, but an app did not run there. $why"
+  done
+  wake_up || undo "$before" "The environment became an express one, but an app did not run well there. $why"
+  drop_copy
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "switched=true" >> "$GITHUB_OUTPUT"; fi
   notice "$ENVIRONMENT is an express environment, and both apps answer at the same web addresses as before. If one does not open on a computer that used it in the last hour, give it an hour: until then the computer may look for it in the old place."
 }
 
-# Go back to a standard environment, and say what became of the web addresses.
+# Go back to a standard environment, and say what became of both apps.
 # undo <domain before the switch> <why>
 undo() {
-  local mode state domain url name
-  read -r mode state domain < <(describe "$ENVIRONMENT") || true
-  if [ "${mode:-}" = "WorkloadProfiles" ] && [ "${state:-}" = "Succeeded" ]; then
-    fail "$2 Nothing was changed: both apps run as before, at $domain."
+  local name undone="It was undone" broken="" tries=3
+  # When this is cut off, the next run goes on undoing it, and does not switch again.
+  if jq --arg why "$2" '.undoing = $why' "$work/copy.json" > "$work/marked.json"; then
+    mv "$work/marked.json" "$work/copy.json"
+    store_copy || true
   fi
-  info "$2 Putting $ENVIRONMENT back as a standard environment..."
-  if ! move "$ENVIRONMENT" WorkloadProfiles; then
-    fail "$2 Undoing it failed too. $why Run this again: it picks up where the environment is now."
+  within "$CHANGE_SECONDS" settled || still_busy
+  if [ "$mode" = "workloadprofiles" ] && [ "$state" = "Succeeded" ]; then
+    undone="$ENVIRONMENT is a standard environment, as before"
+  else
+    info "$2 Putting $ENVIRONMENT back as a standard environment..."
+    until move WorkloadProfiles; do
+      tries=$((tries - 1))
+      [ "$tries" -gt 0 ] ||
+        fail "$2 Undoing it failed too. $why Run this again: it goes on from where the environment is now, with the copy of both apps that it kept."
+      info "trying again in $((PAUSE_SECONDS / 60)) minutes..."
+      sleep "$PAUSE_SECONDS"
+    done
   fi
-  read -r mode state domain < <(describe "$ENVIRONMENT")
-  if [ "$1" != "-" ] && [ "$domain" != "$1" ]; then
-    fail "$2 It was undone, but the web addresses end in $domain now, not $1. Redeploy both apps, and update the links to them."
+  for name in $names; do
+    bring_back "$name" || broken="$broken $why"
+  done
+  [ -z "$broken" ] || fail "$2 $undone, but not everything is well.$broken Run this again: it goes on from here, with the copy of both apps that it kept."
+  drop_copy
+  if [ "$domain" != "$1" ]; then
+    fail "$2 $undone, but both web addresses end in $domain now, not $1. Run Deploy to Azure in both projects, and update the links to them."
   fi
-  while read -r url name; do
-    answers "$url/health" || fail "$2 It was undone, but $name still does not answer at $url. Redeploy it."
-  done < "$work/sites"
-  fail "$2 It was undone, and both apps answer as before, at the same web addresses."
-}
-
-verify() {
-  step "Check both sites"
-  local url name
-  sites "$ENVIRONMENT" || fail "No app in $ENVIRONMENT has a web address."
-  while read -r url name; do
-    answers "$url/health" ||
-      fail "$name does not answer at $url. Its logs: az containerapp logs show -g $RESOURCE_GROUP -n $name --tail 200"
-    info "$name answers at $url"
-  done < "$work/sites"
-  first_visits || true
+  fail "$2 $undone, and both apps answer at the same web addresses."
 }
 
 steps=("$@")
-if [ "${#steps[@]}" -eq 0 ]; then steps=(check rehearse switch verify); fi
+if [ "${#steps[@]}" -eq 0 ]; then steps=(check switch); fi
 for name in "${steps[@]}"; do
   case "$name" in
-    check | rehearse | switch | verify | cleanup)
-      sign_in_again
+    check | switch)
+      sign_in_again || fail "Signing in to Azure did not work. Run this again. Nothing was changed."
       "$name"
       ;;
-    *) fail "Unknown step '$name'. Steps: check, rehearse, switch, verify, cleanup." ;;
+    *) fail "Unknown step '$name'. Steps: check, switch." ;;
   esac
 done

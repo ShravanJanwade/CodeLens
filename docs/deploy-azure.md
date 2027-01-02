@@ -214,52 +214,45 @@ and would put it back.
 An environment the setup script made before January 2027 is a standard one,
 where a first visit to a sleeping app takes about half a minute. The **Switch to
 Azure Express** workflow changes it in place, for CodeLens and FluxDB together
-and at the same price:
+and at the same price. It starts by itself when a change to it is merged; to
+start it again, open **Actions → Switch to Azure Express → Run workflow**.
 
-1. Let both projects deploy their current `master`. Older versions kept their
-   data on an Azure Files share, which express cannot mount; the deploy copies
-   the last snapshot to Blob Storage by itself.
-2. Open **Actions → Switch to Azure Express → Run workflow** and leave the choice
-   as it is. It takes an hour or two, nearly all of it waiting for Azure, and
-   both sites are offline for 15 to 60 minutes of that.
+Let both projects deploy their current `master` first. Older versions kept their
+data on an Azure Files share, which express cannot mount; the deploy copies the
+last snapshot to Blob Storage by itself.
 
-It first asks Azure whether the environment can move. Then it rehearses: a
-throwaway express environment runs copies of both apps, with demo data and
-made-up secrets, and the run's page shows how long a first visit to each takes.
-A student subscription can have only one environment in each region, so the
-copies run in Canada Central, or in France Central or Norway East if Azure
-refuses them there.
+1. **Check.** Azure says whether the environment can move, and both sites have to
+   answer.
+2. **Keep a copy.** The settings and secrets of both apps go to a private
+   container in the storage account until the switch is over. Some of the secrets
+   exist nowhere else.
+3. **Change the environment.** Azure archives it and restores it as an express
+   one. Both sites are offline meanwhile, for 15 to 60 minutes.
+4. **See that it worked.** Both apps have to answer at the web addresses they had,
+   fall asleep, and wake up again. One that came back without its settings is made
+   again from the copy. The run's page shows how long a first visit takes now.
 
-That environment is made a standard one and express again, which is the change
-itself, to see that the copies keep their web addresses. If anything goes wrong,
-the workflow stops there and nothing has happened to the real one.
+If Azure refuses the change, or an app does not answer at its old address, the
+environment goes back to a standard one and the run's page says why. A run that
+was cut off is picked up by the next one. There is no trial run, because a
+student subscription can have only one environment, of any kind and in any region.
 
-After the switch itself, both apps have to answer at the web addresses they had
-before. If one does not, or the switch fails, it is undone. Running the workflow
-again picks up one that was interrupted. At the end both apps are left to fall
-asleep, and the run's page shows how long a first visit takes now. A computer that
-opened a site in the hour before may need that long to find it again, because DNS
-answers are kept for an hour.
-
-A student subscription may also be limited to one standard environment in all
-regions together, and the real one is it. The copies' environment can then only
-be archived and restored as express, which is the second half of the change, and
-the switch goes ahead if they kept their web addresses. To look at that first,
-pick **yes, but stop if only part of it can be tried**.
-
-The web addresses should stay the same. Microsoft's FAQ
+A computer that opened a site in the hour before may need that long to find it
+again, because DNS answers are kept for an hour. The web addresses themselves
+should stay the same. Microsoft's FAQ
 [said in May 2026](https://github.com/MicrosoftDocs/azure-docs/blob/373057730e921709db1c345d74af429035f9f87a/articles/container-apps/express-faq.yml#L157-L173)
 that archiving and restoring an environment keeps its domain and changes its IP
 addresses, and that asking for express does both steps by itself. The
 [present one](https://learn.microsoft.com/en-us/azure/container-apps/express-faq#migration)
 is shorter: it describes the two steps, and promises unchanged addresses only for
-the migrations Microsoft starts. That is why the workflow tries it on copies and
-checks the real addresses afterwards.
+the migrations Microsoft starts. That is why the workflow checks them.
 
-To go back to a standard environment, in Cloud Shell:
+To go back to a standard environment, in Cloud Shell. Its built-in `containerapp`
+commands cannot do this yet, so the first line gets the preview of them that can:
 
 ```bash
-az containerapp env update -n cae-portfolio -g rg-portfolio --environment-mode workloadprofiles
+az extension add --name containerapp --upgrade --allow-preview true
+az containerapp env update -n cae-portfolio -g rg-portfolio --environment-mode WorkloadProfiles
 ```
 
 ## Keeping an eye on the credit
