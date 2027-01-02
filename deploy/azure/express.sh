@@ -38,12 +38,14 @@ POLL_SECONDS="${POLL_SECONDS:-15}"
 RETRY_SECONDS="${RETRY_SECONDS:-120}"
 # How long a change may take in all, how long before it shows, and how long it may stand
 # still halfway. Microsoft says 15 to 30 minutes for each half.
-CHANGE_SECONDS="${CHANGE_SECONDS:-10800}"
+CHANGE_SECONDS="${CHANGE_SECONDS:-16200}"
 START_SECONDS="${START_SECONDS:-2700}"
 HALFWAY_SECONDS="${HALFWAY_SECONDS:-1800}"
 # How long before trying again to undo a change, when that did not work.
 PAUSE_SECONDS="${PAUSE_SECONDS:-600}"
-# How long an app may take to answer after a change.
+# How long the settings of an app may take to come back after a change, and how long the
+# app may take to answer. Azure can still be busy with both when the environment is ready.
+SETTINGS_SECONDS="${SETTINGS_SECONDS:-300}"
 ANSWER_SECONDS="${ANSWER_SECONDS:-1200}"
 # How long after the last request an app is surely asleep: in an express environment, and
 # in a standard one with the idleShutdownSeconds of main.bicep.
@@ -445,24 +447,29 @@ complete() {
   az rest --method get --url "$group_url/containerApps/$1?$app_api" 2> /dev/null |
     jq -e --arg name "$1" --slurpfile copy "$work/copy.json" --slurpfile secrets "$work/secrets" '
       def names: [.[]?.name];
+      def repository: sub("@.*$"; "") | sub(":[^:/]*$"; "");
       ($copy[0].apps[] | select(.name == $name) | .properties) as $was | .properties
-      | ((.template.containers[0].image // "") | startswith($was.template.containers[0].image | sub(":[^:/]*$"; ":")))
+      | ((.template.containers[0].image // "") | repository) == ($was.template.containers[0].image | repository)
         and .configuration.ingress != null
         and ($was.template.containers[0].env | names) - (.template.containers[0].env | names) == []
         and ($was.configuration.secrets | names) - ([$secrets[0].value[]? | select((.value // "") != "")] | names) == []' > /dev/null
 }
 
+# send_app <name> <check>
 send_app() {
+  # It may have come back by itself in the meantime.
+  "$2" "$1" && return 0
   az rest --method put --url "$group_url/containerApps/$1?$app_api" --body "@$work/app.json" -o none 2> "$work/refusal" && return 0
   why="Azure would not make $1 again: $(refusal)"
   return 1
 }
 
-# Make an app again from the copy, for the mode the environment has now. Given a time as
-# well, Azure starts a new version of it even when nothing else is different.
-# put_back <name> [time]
+# Make an app again from the copy, for the mode the environment has now, unless it passes
+# the check before Azure accepts that: Azure refuses as long as it is busy with the app.
+# Given a time as well, it starts a new version even when nothing else is different.
+# put_back <name> <check> [time]
 put_back() {
-  jq --arg name "$1" --arg mode "$mode" --arg time "${2:-}" '
+  jq --arg name "$1" --arg mode "$mode" --arg time "${3:-}" '
     .apps[] | select(.name == $name) | del(.name)
     | if $mode == "express"
       then del(.properties.workloadProfileName, .properties.configuration.maxInactiveRevisions,
@@ -470,8 +477,8 @@ put_back() {
       else . end
     | if $time == "" then . else .properties.template.containers[0].env += [{name: "MADE_AGAIN_AT", value: $time}] end
   ' "$work/copy.json" > "$work/app.json" || return 1
-  # Azure may still be busy with it.
-  within "$RETRY_SECONDS" send_app "$1" && return 0
+  sign_in_again || true
+  within "$ANSWER_SECONDS" send_app "$1" "$2" && return 0
   info "$why"
   return 1
 }
@@ -480,11 +487,10 @@ put_back() {
 # leaves the reason in $why.
 bring_back() {
   sign_in_again || true
-  # The settings may still be on their way when the environment is ready.
-  if ! within "$RETRY_SECONDS" complete "$1"; then
+  if ! within "$SETTINGS_SECONDS" complete "$1"; then
     info "$1 came back without all of its settings; making it again from the copy"
-    put_back "$1" || return 1
-    if ! within "$RETRY_SECONDS" complete "$1"; then
+    put_back "$1" complete || return 1
+    if ! within "$SETTINGS_SECONDS" complete "$1"; then
       why="Azure did not keep all settings of $1."
       return 1
     fi
@@ -492,7 +498,8 @@ bring_back() {
   if ! within "$ANSWER_SECONDS" answers "$1"; then
     last_lines "$1"
     info "$1 does not answer; making it again from the copy"
-    put_back "$1" "$(date +%s)" || return 1
+    # When Azure will not have that, the app may still come back by itself.
+    put_back "$1" answers "$(date +%s)" || true
     if ! within "$ANSWER_SECONDS" answers "$1"; then
       last_lines "$1"
       why="$1 did not answer at $(site "$1")."
